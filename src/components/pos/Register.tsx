@@ -9,7 +9,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import { cn } from "@/lib/cn";
 import { money } from "@/lib/format";
 import { formatPickup } from "@/lib/pickup";
-import { orderMinDate, POS_BRANDS, type CustomLine, type PosBrand, type PosCartInput, type PosLineView, type PosOrderItem, type PosPayment, type PosGreeting, type PosPopup, type PosQuote, type PosReply, type PosSaleInput, type PosScreen } from "@/lib/pos/types";
+import { orderMinDate, POS_BRANDS, registerPrizes, type CustomLine, type PosBrand, type PosCartInput, type PosLineView, type PosOrderItem, type PosPayment, type PosGreeting, type PosPopup, type PosQuote, type PosReply, type PosSaleInput, type PosScreen } from "@/lib/pos/types";
 import { pickup } from "@config/pickup";
 import { cardFeeFor, cardFeeWhy, type CardFeeSettings } from "@/lib/pos/card-fee";
 import { choiceIds, dealPrice, needsVariant, optionLabel, photosFor, unitPrice, type ShopProductDto } from "@/lib/shop/types";
@@ -19,7 +19,7 @@ import { NO_STAFF, StaffMode, type StaffDraft } from "./StaffMode";
 import { ChoiceSets } from "@/components/shop/ChoiceSets";
 import { AnimatedMoney, DrawnCheck, Modal, Qr, Thumb, useForceDark } from "./bits";
 import { CustomerScreen, type ReplyFn } from "./CustomerScreen";
-import { RegisterRewards, type RegisterRedeemed } from "./RegisterRewards";
+import { RegisterRewards, type RegisterRedeemed, type RewardsProfile } from "./RegisterRewards";
 import { StandDeck, type DeckActions } from "./StandDeck";
 import { RegisterLock, type LockState } from "./RegisterLock";
 import { forgetLock, lockedOn, lockNow, lockPinSet, setPinAndLock, unlock } from "@/lib/pos/lock";
@@ -100,7 +100,7 @@ export function Register({ products, printOptions, links, markets }: { products:
   const [source, setSource] = useState<string>(POS_BRANDS[0].source);
   const [registerId, setRegisterId] = useState<string | null>(null);
   const [marketId, setMarketId] = useState<string | null>(null);
-  /** LightLab: when a sale starts, the paired display asks the customer to join LightLab updates. Kept on this device. */
+  /** When a sale starts, the paired display asks "Shopped with us before?" with a number pad for their phone number. Kept on this device. */
   const [askJoin, setAskJoin] = useState(true);
   const askedJoin = useRef(false);
   /** Slips the cashier last chose for a sale; kept on this device. */
@@ -285,6 +285,11 @@ export function Register({ products, printOptions, links, markets }: { products:
   }, [cart, empty, shopProducts]);
   const shownQuote = empty ? null : quote;
   const total = shownQuote?.ok ? shownQuote.totalCents : null;
+  // For the reply handler, which is set up once: the running total, who the customer is, and any reward already used.
+  const live = useRef({ total: 0, member: null as typeof member, redeemed: null as RegisterRedeemed | null });
+  useEffect(() => {
+    live.current = { total: shownQuote?.totalCents ?? 0, member, redeemed };
+  }, [shownQuote, member, redeemed]);
   const tenderedCents = pay === "CASH" ? dollars(tendered) : null;
 
   // The greeting, only while the found customer is still the one on the sale.
@@ -343,6 +348,34 @@ export function Register({ products, printOptions, links, markets }: { products:
       say(`${taken.firstName} cancelled the order form`);
       return;
     }
+    if (r.kind === "lookup" && r.email) {
+      // Found by their phone number on the display: fill in the sale and greet them.
+      const email = r.email.toLowerCase();
+      setCustomer((c) => ({ ...c, email, name: r.name || c.name, phone: r.phone || c.phone }));
+      setMember({ email, name: firstName(r.name), points: r.points ?? 0 });
+      say(`Found ${r.name || email} · ${r.points ?? 0} points`);
+      // Enough points for a reward: ask which one to use today (or save them).
+      const choices = registerPrizes().filter((p) => p.points <= (r.points ?? 0));
+      if (choices.length && !live.current.redeemed) setPopup({ id: popupId(), kind: "redeem", name: firstName(r.name), points: r.points ?? 0, totalCents: live.current.total, prizes: choices });
+      return;
+    }
+    if (r.kind === "redeem" && r.prizeId) {
+      // They picked a reward on the display: spend the points and add it to this sale.
+      const m = live.current.member;
+      if (!m) return;
+      void fetch("/api/admin/pos/rewards", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: m.email, prizeId: r.prizeId }) })
+        .then(async (res) => {
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) return say(body.error ?? "Couldn't use their points. Try from the Customer button.");
+          setDone(null);
+          setRedeemed({ code: body.code, label: body.label, email: m.email });
+          setCodes((cs) => [...cs.filter((c) => c !== body.code), body.code]);
+          setMember((x) => (x ? { ...x, points: body.points } : x));
+          say(`${body.label} added for ${m.name ?? m.email}`);
+        })
+        .catch(() => say("No internet. Couldn't use their points."));
+      return;
+    }
     if (r.email) setCustomer((c) => ({ ...c, email: r.email!, name: c.name || r.name || "" }));
     if (r.kind === "email") say(`Receipt will go to ${r.email}`);
     if (r.kind === "join") say(r.created ? `${r.name || r.email} joined LightLab updates` : `${r.email} is already on the LightLab list (opted back in)`);
@@ -382,7 +415,17 @@ export function Register({ products, printOptions, links, markets }: { products:
 
   // On this iPad turned around: answers are handled here, then it comes back to the register.
   const flipReply: ReplyFn = async (a) => {
-    if (a.kind === "join" && a.email) {
+    if (a.kind === "lookup" && a.phone) {
+      // Same as the display: an account by their phone number, or try again.
+      const res = await fetch("/api/admin/pos/rewards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q: a.phone }) }).catch(() => null);
+      const found = res?.ok ? ((await res.json()) as RewardsProfile) : null;
+      if (!found?.hasAccount) return res && (res.ok || res.status === 404) ? "We couldn't find an account with that number." : "That didn't work. Try again.";
+      handleReply({ popupId: a.popupId, kind: "lookup", email: found.email, name: found.name || undefined, phone: found.phone || a.phone, points: found.points, at: Date.now() });
+      // Stay turned around when they have points to spend: the reward question comes next.
+      if (registerPrizes().some((p) => p.points <= found.points) && !redeemed) return null;
+    } else if (a.kind === "redeem" && a.prizeId) {
+      handleReply({ popupId: a.popupId, kind: "redeem", prizeId: a.prizeId, at: Date.now() });
+    } else if (a.kind === "join" && a.email) {
       // Same as the display: the server adds them to the list.
       const res = await fetch("/api/admin/pos/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: a.email, name: a.name, source }) });
       const body = await res.json();
@@ -560,12 +603,12 @@ export function Register({ products, printOptions, links, markets }: { products:
     }
   }
 
-  // A LightLab sale just started (the first thing rung up): the paired display asks them to join LightLab updates, once per sale.
+  // A sale just started (the first thing rung up): the paired display asks if they have an account, once per sale, unless we already know who it is.
   useEffect(() => {
-    if (empty || askedJoin.current || brand !== "lightlab" || !askJoin || !registerId || popup || order) return;
+    if (empty || askedJoin.current || !askJoin || !registerId || popup || order || customer.email) return;
     askedJoin.current = true;
-    setPopup({ id: popupId(), kind: "join", source });
-  }, [empty, brand, askJoin, registerId, popup, order, source]);
+    setPopup({ id: popupId(), kind: "lookup" });
+  }, [empty, askJoin, registerId, popup, order, customer.email]);
 
   // Send sales kept offline, oldest first, whenever the internet might be back.
   const syncing = useRef(false);
@@ -935,8 +978,8 @@ export function Register({ products, printOptions, links, markets }: { products:
               </select>
             </label>
           )}
-          {brand === "lightlab" && !staff && (
-            <label className="flex items-center gap-2 text-sm text-muted" title="When a sale starts, the paired display asks the customer to join LightLab updates">
+          {!staff && (
+            <label className="flex items-center gap-2 text-sm text-muted" title="When a sale starts, the paired display asks for their phone number to find their account">
               <input
                 type="checkbox"
                 checked={askJoin}
@@ -946,7 +989,7 @@ export function Register({ products, printOptions, links, markets }: { products:
                 }}
                 className="h-4 w-4 accent-[var(--accent)]"
               />
-              Ask to join updates
+              Check if they have an acct with us
             </label>
           )}
         </div>
@@ -969,11 +1012,20 @@ export function Register({ products, printOptions, links, markets }: { products:
       </div>
 
       <AnimatePresence>
-        {popup?.kind === "join" && (
+        {(popup?.kind === "join" || popup?.kind === "lookup") && (
           <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent-line bg-accent-soft p-3">
             <p className="text-sm">
-              <span className="font-semibold">💌 The customer sees &ldquo;Join LightLab updates&rdquo;</span>
-              <span className="text-muted"> (name and email). Keep ringing up; their answer pops up here.</span>
+              {popup.kind === "lookup" ? (
+                <>
+                  <span className="font-semibold">👤 The customer sees &ldquo;Shopped with us before?&rdquo;</span>
+                  <span className="text-muted"> (phone number pad). Keep ringing up; if they have an account it fills in here.</span>
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold">💌 The customer sees &ldquo;Join LightLab updates&rdquo;</span>
+                  <span className="text-muted"> (name and email). Keep ringing up; their answer pops up here.</span>
+                </>
+              )}
             </p>
             <Button size="sm" variant="secondary" onClick={() => setPopup(null)}>
               Dismiss
@@ -1714,6 +1766,8 @@ function sendTiles(brand: PosBrand, links: RegisterLinks, source: string): SendT
     { id: "instagram", icon: "📸", label: "Follow on Instagram", deck: ["Instagram", "QR code"], hint: "QR to @coastline.printz", popup: () => ({ id: popupId(), kind: "qr", title: "Follow along on Instagram", text: "New prints, behind the scenes and giveaways.", url: links.instagram }), show: brand === "coastline" },
     { id: "review", icon: "💬", label: "Leave a review", deck: ["Review", "QR code"], hint: "QR to Google reviews", popup: () => ({ id: popupId(), kind: "qr", title: "Enjoyed it? Leave a review", text: "It really helps a small local shop.", url: links.review ?? "" }), show: brand === "coastline" && !!links.review },
     { id: "shop", icon: "🛒", label: "Shop online", deck: ["Shop", "QR code"], hint: `QR to the ${brand === "lightlab" ? "LightLab" : "Coastline"} shop`, popup: () => ({ id: popupId(), kind: "qr", title: "Shop online any time", text: brand === "lightlab" ? "Every lamp, with shipping across Canada." : "Upload a file or shop ready-made prints.", url: `https://coastlineprints.ca${brand === "lightlab" ? "/lightlab" : "/shop"}` }), show: true },
+    // Last, so the Stream Deck keys above keep their places.
+    { id: "lookup", icon: "👤", label: "Check for an account", deck: ["Find", "account"], hint: "They type their phone number", popup: () => ({ id: popupId(), kind: "lookup" }), show: true },
   ];
   return tiles.filter((t) => t.show);
 }

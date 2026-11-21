@@ -5,6 +5,7 @@ import { CUSTOM_TEXT_MAX, type ShopOptionSet } from "@/lib/shop/types";
 import { addDays, todayIn } from "@/lib/pickup";
 import { pickup } from "@config/pickup";
 import { uploads } from "@config/site";
+import { prizes } from "@config/rewards";
 
 /**
  * The in-person register (POS). The cashier rings up shop products, one-off
@@ -134,6 +135,10 @@ export type PosPopup =
   | { id: string; kind: "email" }
   /** Join Coastline Rewards: makes an account and emails them how to sign in. */
   | { id: string; kind: "account" }
+  /** "Shopped with us before?": they type their phone number on a number pad to bring up their account. */
+  | { id: string; kind: "lookup" }
+  /** Found with points to spend: which reward to use on today's order (one), or save them. */
+  | { id: string; kind: "redeem"; name: string | null; points: number; totalCents: number; prizes: RedeemChoice[] }
   /** Join LightLab updates: name and email for news (no account email). `source` is the market. */
   | { id: string; kind: "join"; source?: string }
   /** A Square payment link to scan and pay on their phone. */
@@ -150,7 +155,16 @@ export type PosPopup =
   | { id: string; kind: "order"; firstName: string; items: PosOrderItem[]; minDate: string };
 
 /** The customer's answer to a popup, picked up by the register. */
-export type PosReply = { popupId: string; kind: "email" | "account" | "join" | "order" | "dismiss" | "fee-yes" | "fee-no"; email?: string; name?: string; created?: boolean; order?: PosOrderDetails; at: number };
+export type PosReply = { popupId: string; kind: "email" | "account" | "join" | "order" | "dismiss" | "fee-yes" | "fee-no" | "lookup" | "redeem"; email?: string; name?: string; created?: boolean; order?: PosOrderDetails; /** "lookup": the account found by their phone number. */ phone?: string; points?: number; /** "redeem": the reward they picked. */ prizeId?: string; at: number };
+
+/** A reward on the redeem popup: dollars off today's order for points. */
+export type RedeemChoice = { id: string; title: string; points: number; valueCents: number };
+
+/** Rewards that can be used at the register: dollars off (the order-fee and gift card prizes are online only). */
+export const registerPrizes = (): RedeemChoice[] => prizes.filter((p) => p.kind === "coupon").map((p) => ({ id: p.id, title: p.title, points: p.points, valueCents: p.valueCents ?? 0 }));
+
+/** Digits in a phone number typed on the display's number pad (10 for North America; a few more for elsewhere). */
+export const LOOKUP_DIGITS = { min: 10, max: 11 };
 
 /**
  * Start order: things made later and picked up (or shipped) on a day at

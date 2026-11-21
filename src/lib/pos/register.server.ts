@@ -5,6 +5,7 @@ import type { PosRegister } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { createInvitedAccount } from "@/lib/account/auth";
 import { sendNotificationsSoon } from "@/lib/notify/kick";
+import { findRewardsCustomer } from "@/lib/rewards/stand";
 import { PAIR_ALPHABET, PAIR_LENGTH, normalizePairCode, orderDetailsError, type PosOrderDetails, type PosReply, type PosScreen } from "./types";
 
 /** The customer display's cookie (its displayToken). */
@@ -70,10 +71,28 @@ export async function joinRewards(email: string, name: string | null) {
  * link; an existing account is just used), or closing it. Only for the popup
  * that's showing, so a stale tap can't answer a newer question.
  */
-export async function replyFromDisplay(r: PosRegister, answer: { popupId: string; kind: PosReply["kind"]; email?: string; name?: string; order?: PosOrderDetails }) {
+export async function replyFromDisplay(r: PosRegister, answer: { popupId: string; kind: PosReply["kind"]; email?: string; name?: string; order?: PosOrderDetails; phone?: string; prizeId?: string }) {
   const screen = JSON.parse(r.screen) as PosScreen;
   const popup = screen.popup;
   if (!popup || popup.id !== answer.popupId) return null;
+  if (answer.kind === "lookup") {
+    // Their phone number on the number pad: only an account counts. The email goes to the register, never back to the display.
+    if (popup.kind !== "lookup" || !answer.phone) return null;
+    const found = await findRewardsCustomer(answer.phone);
+    if (!found?.hasAccount) throw new OrderFormError("We couldn't find an account with that number.");
+    const name = found.name.trim().split(/\s+/)[0] || undefined;
+    const reply: PosReply = { popupId: popup.id, kind: "lookup", email: found.email, name: found.name || undefined, phone: found.phone || answer.phone, points: found.points, at: Date.now() };
+    const next: PosScreen = { ...screen, popup: null, greeting: { name: name ?? null, points: found.points } };
+    await db.posRegister.update({ where: { id: r.id }, data: { reply: JSON.stringify(reply), screen: JSON.stringify(next), version: { increment: 1 } } });
+    return { ...reply, email: undefined };
+  }
+  if (answer.kind === "redeem") {
+    // A reward they picked: only one on the popup. The register spends the points (it knows whose they are).
+    if (popup.kind !== "redeem" || !popup.prizes.some((p) => p.id === answer.prizeId)) return null;
+    const reply: PosReply = { popupId: popup.id, kind: "redeem", prizeId: answer.prizeId, at: Date.now() };
+    await db.posRegister.update({ where: { id: r.id }, data: { reply: JSON.stringify(reply), screen: JSON.stringify({ ...screen, popup: null }), version: { increment: 1 } } });
+    return reply;
+  }
   if (answer.kind === "email" && popup.kind !== "email") return null;
   if (answer.kind === "account" && popup.kind !== "account") return null;
   if (answer.kind === "join" && popup.kind !== "join") return null;

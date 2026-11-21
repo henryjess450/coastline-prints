@@ -1,7 +1,7 @@
 "use client";
 import { ChoiceSets } from "@/components/shop/ChoiceSets";
 import { COVER_FEE_QUESTION } from "@/components/checkout/CoverFee";
-import { AnimatePresence, motion, MotionConfig } from "framer-motion";
+import { animate, AnimatePresence, motion, MotionConfig } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/layout/Logo";
 import { LightLabLogo } from "@/components/lightlab/LightLabLogo";
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { money } from "@/lib/format";
 import { formatPickup } from "@/lib/pickup";
-import { orderDetailsError, posOrderDetailsSchema, type DisplaySlides, type PosOrderDetails, type PosGreeting, type PosPopup, type PosReply, type PosScreen } from "@/lib/pos/types";
+import { orderDetailsError, posOrderDetailsSchema, type DisplaySlides, type PosOrderDetails, type PosGreeting, type PosPopup, type PosReply, type PosScreen, LOOKUP_DIGITS } from "@/lib/pos/types";
 import { pickup } from "@config/pickup";
 import { POINTS_PER_DOLLAR } from "@config/rewards";
 
@@ -19,7 +19,7 @@ const pointsFor = (cents: number) => Math.floor((Math.max(0, cents) * POINTS_PER
 import { AnimatedMoney, DrawnCheck, Qr, Thumb } from "./bits";
 import { IdleSlides } from "./IdleSlides";
 
-export type ReplyFn = (answer: { popupId: string; kind: PosReply["kind"]; email?: string; name?: string; order?: PosOrderDetails }) => Promise<string | null>;
+export type ReplyFn = (answer: { popupId: string; kind: PosReply["kind"]; email?: string; name?: string; order?: PosOrderDetails; phone?: string; prizeId?: string }) => Promise<string | null>;
 
 /** "Saturday, November 7". */
 const dayLabel = (date: string) => formatPickup(date, null, pickup) ?? date;
@@ -132,21 +132,39 @@ function Cart({ screen, lightlab }: { screen: PosScreen; lightlab: boolean }) {
   const change = screen.payment === "CASH" && screen.tenderedCents != null ? screen.tenderedCents - (screen.totalCents ?? 0) : null;
   const saved = (screen.discounts ?? []).reduce((s, d) => s + d.cents, 0);
   const earns = screen.greeting ? pointsFor(screen.totalCents ?? 0) : 0;
-  // The newest line glows for a moment and scrolls into view, so it's easy to follow along.
+  // The line just added (or bumped up) glows for a moment and the list scrolls to it, so it's easy to follow along.
   const [newest, setNewest] = useState<string | null>(null);
-  const seen = useRef<Set<string> | null>(null);
+  const seen = useRef<Map<string, number> | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const lineKeys = lines.map((l) => l.key).join("|");
+  const lineSig = lines.map((l) => `${l.key}:${l.quantity}`).join("|");
   useEffect(() => {
-    const keys = lineKeys.split("|");
-    const fresh = seen.current ? keys.filter((k) => k && !seen.current!.has(k)).at(-1) ?? null : null;
-    seen.current = new Set(keys);
-    if (!fresh) return;
-    setNewest(fresh);
-    listRef.current?.querySelector(`[data-key="${CSS.escape(fresh)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const now = new Map(lineSig ? lineSig.split("|").map((x) => { const i = x.lastIndexOf(":"); return [x.slice(0, i), Number(x.slice(i + 1))] as const; }) : []);
+    const before = seen.current;
+    seen.current = now;
+    if (!before) return;
+    const changed = [...now].filter(([k, q]) => before.get(k) !== q && (before.get(k) ?? 0) < q).map(([k]) => k).at(-1);
+    if (!changed) return;
+    setNewest(changed);
+    // Scroll the list itself (not the page) so the line sits fully in view; again once its slide-in animation settles.
+    const follow = () => {
+      const list = listRef.current;
+      const li = list?.querySelector<HTMLElement>(`[data-key="${CSS.escape(changed)}"]`);
+      if (!list || !li) return;
+      const top = li.offsetTop - 8;
+      const bottom = li.offsetTop + li.offsetHeight - list.clientHeight + 8;
+      const to = list.scrollTop > top ? top : list.scrollTop < bottom ? bottom : null;
+      // Our own glide: native smooth scrolling is skipped by some browsers and settings.
+      if (to != null && Math.abs(to - list.scrollTop) > 1) {
+        glide?.stop();
+        glide = animate(list.scrollTop, to, { duration: 0.45, ease: [0.22, 1, 0.36, 1], onUpdate: (v) => (list.scrollTop = v) });
+      }
+    };
+    let glide: ReturnType<typeof animate> | null = null;
+    const first = setTimeout(follow, 30);
+    const again = setTimeout(follow, 480);
     const t = setTimeout(() => setNewest(null), 1800);
-    return () => clearTimeout(t);
-  }, [lineKeys]);
+    return () => (glide?.stop(), clearTimeout(first), clearTimeout(again), clearTimeout(t));
+  }, [lineSig]);
 
   return (
     <div className="grid min-h-0 flex-1 gap-8 lg:grid-cols-[1fr_minmax(380px,0.75fr)]">
@@ -159,7 +177,7 @@ function Cart({ screen, lightlab }: { screen: PosScreen; lightlab: boolean }) {
         <p className="mt-1 text-xl text-muted">
           <AnimatedCountText n={count} /> item{count === 1 ? "" : "s"}
         </p>
-        <ul ref={listRef} className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+        <ul ref={listRef} className="relative mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1 pb-2">
           <AnimatePresence initial={false}>
             {lines.map((l) => (
               <motion.li
@@ -262,9 +280,9 @@ function Hello({ greeting, lightlab, big }: { greeting: PosGreeting; lightlab: b
   );
 }
 
-function Star() {
+function Star({ className = "h-7 w-7" }: { className?: string }) {
   return (
-    <motion.svg viewBox="0 0 24 24" className="h-7 w-7 shrink-0 text-accent-text" initial={{ rotate: -30, scale: 0.6 }} animate={{ rotate: 0, scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 12 }} aria-hidden>
+    <motion.svg viewBox="0 0 24 24" className={cn(className, "shrink-0 text-accent-text")} initial={{ rotate: -30, scale: 0.6 }} animate={{ rotate: 0, scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 12 }} aria-hidden>
       <path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill="currentColor" />
     </motion.svg>
   );
@@ -320,7 +338,7 @@ function PopupLayer({ popup, onReply }: { popup: PosPopup | null; onReply?: Repl
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
-            className={cn("relative w-full rounded-[32px] border border-line bg-elev p-8 shadow-2xl", popup.kind === "order" ? "max-h-[94dvh] max-w-3xl overflow-y-auto" : "max-w-xl")}
+            className={cn("relative w-full rounded-[32px] border border-line bg-elev p-8 shadow-2xl", popup.kind === "order" ? "max-h-[94dvh] max-w-3xl overflow-y-auto" : popup.kind === "lookup" || popup.kind === "redeem" ? "max-h-[94dvh] max-w-4xl overflow-y-auto" : "max-w-xl")}
           >
             <PopupBody popup={popup} onReply={onReply} />
           </motion.div>
@@ -333,7 +351,7 @@ function PopupLayer({ popup, onReply }: { popup: PosPopup | null; onReply?: Repl
 function PopupBody({ popup, onReply }: { popup: PosPopup; onReply?: ReplyFn }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function send(kind: PosReply["kind"], fields: { email?: string; name?: string; order?: PosOrderDetails } = {}) {
+  async function send(kind: PosReply["kind"], fields: { email?: string; name?: string; order?: PosOrderDetails; phone?: string; prizeId?: string } = {}) {
     if (!onReply) return;
     setBusy(true);
     setError(await onReply({ popupId: popup.id, kind, ...fields }));
@@ -361,6 +379,10 @@ function PopupBody({ popup, onReply }: { popup: PosPopup; onReply?: ReplyFn }) {
           onSkip={() => send("dismiss")}
         />
       );
+    case "lookup":
+      return <PhoneLookup busy={busy} error={error} onFind={(phone) => send("lookup", { phone })} onSkip={() => send("dismiss")} />;
+    case "redeem":
+      return <Redeem popup={popup} busy={busy} error={error} onPick={(prizeId) => send("redeem", { prizeId })} onSkip={() => send("dismiss")} />;
     case "join":
       return (
         <EmailForm
@@ -453,6 +475,130 @@ function PopupBody({ popup, onReply }: { popup: PosPopup; onReply?: ReplyFn }) {
         </div>
       );
   }
+}
+
+/**
+ * "You have 640 points": the rewards they can afford as big buttons (dollars
+ * off today's order), or save them. Ones worth more than today's total are
+ * greyed out so nobody loses the leftover.
+ */
+function Redeem({ popup, busy, error, onPick, onSkip }: { popup: Extract<PosPopup, { kind: "redeem" }>; busy: boolean; error: string | null; onPick: (prizeId: string) => void; onSkip: () => void }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <div className="text-center">
+      <motion.div initial={{ scale: 0.6, rotate: -20 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 260, damping: 14 }} className="mx-auto w-fit">
+        <Star className="h-16 w-16" />
+      </motion.div>
+      <p className="mt-3 font-display text-5xl font-bold leading-tight">{popup.name ? `${popup.name}, you have` : "You have"} <span className="text-accent-text tabular-nums">{popup.points}</span> points!</p>
+      <p className="mt-3 text-2xl text-muted">Want to use some on today&apos;s order?</p>
+      <div className="mt-7 grid gap-3 sm:grid-cols-2">
+        {popup.prizes.map((p, i) => {
+          const tooBig = popup.totalCents > 0 && p.valueCents > popup.totalCents;
+          const on = picked === p.id;
+          return (
+            <motion.button
+              key={p.id}
+              type="button"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.15 + i * 0.07 }}
+              whileTap={{ scale: 0.95 }}
+              disabled={busy || tooBig}
+              onClick={() => setPicked(on ? null : p.id)}
+              className={cn("flex min-h-24 items-center justify-between gap-4 rounded-3xl border-2 px-6 py-4 text-left transition-colors disabled:opacity-40", on ? "border-accent-line bg-accent-soft" : "border-line bg-surface")}
+            >
+              <span>
+                <span className="block font-display text-4xl font-bold">{p.title}</span>
+                <span className="block text-lg text-muted">{tooBig ? "More than today's total" : `Leaves ${popup.points - p.points} points`}</span>
+              </span>
+              <span className="shrink-0 rounded-full bg-surface-strong px-4 py-2 text-xl font-semibold tabular-nums">{p.points} pts</span>
+            </motion.button>
+          );
+        })}
+      </div>
+      <AnimatePresence>{error && <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-4 text-xl text-danger">{error}</motion.p>}</AnimatePresence>
+      <div className="mt-7 grid gap-3 sm:grid-cols-2">
+        <Button size="lg" className="h-16 text-xl" disabled={busy || !picked} onClick={() => picked && onPick(picked)}>
+          {busy ? "One sec..." : picked ? `Use ${popup.prizes.find((p) => p.id === picked)?.title}` : "Pick one above"}
+        </Button>
+        <Button size="lg" variant="secondary" className="h-16 text-xl" disabled={busy} onClick={onSkip}>
+          Save my points
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** "(250) 555-0101" as it's typed. */
+function phoneLabel(d: string) {
+  if (d.length > 10) return `+${d.slice(0, d.length - 10)} (${d.slice(-10, -7)}) ${d.slice(-7, -4)}-${d.slice(-4)}`;
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
+  return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
+/**
+ * "Shopped with us before?": their phone number on a big number pad of our
+ * own (no iPad keyboard popping up), Find, or Not interested.
+ */
+function PhoneLookup({ busy, error, onFind, onSkip }: { busy: boolean; error: string | null; onFind: (phone: string) => void; onSkip: () => void }) {
+  const [digits, setDigits] = useState("");
+  const ready = digits.length >= LOOKUP_DIGITS.min;
+  const press = (k: string) => setDigits((d) => (k === "back" ? d.slice(0, -1) : d.length >= LOOKUP_DIGITS.max ? d : d + k));
+  // A hardware keyboard works too (handy when testing on a laptop).
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === "Backspace") press("back");
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const keyCls = "grid h-[4.5rem] place-items-center rounded-3xl bg-surface text-4xl font-semibold tabular-nums transition-colors active:bg-surface-strong disabled:opacity-40";
+  return (
+    <div className="grid items-center gap-8 md:grid-cols-[1fr_minmax(0,22rem)]">
+      <div className="text-center md:text-left">
+        <p className="font-display text-5xl font-bold leading-tight">Shopped with us before?</p>
+        <p className="mt-3 text-2xl text-muted">Type your phone number to find your account and points.</p>
+        <div className="mt-6 flex h-20 items-center justify-center rounded-full border-2 border-line bg-bg px-6">
+          <motion.span key={digits.length} initial={{ opacity: 0.4, y: 4 }} animate={{ opacity: 1, y: 0 }} className={cn("font-mono text-4xl tabular-nums tracking-wide", !digits && "text-faint")}>
+            {digits ? phoneLabel(digits) : "(___) ___-____"}
+          </motion.span>
+        </div>
+        <AnimatePresence>
+          {error && (
+            <motion.p key={error} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: [0, -6, 6, -3, 0] }} className="mt-3 text-xl text-danger" role="alert">
+              {error}
+            </motion.p>
+          )}
+        </AnimatePresence>
+        <div className="mt-6 grid gap-3">
+          <Button size="lg" className="h-16 text-xl" disabled={busy || !ready} onClick={() => onFind(digits)}>
+            {busy ? "Looking..." : "Find my account"}
+          </Button>
+          <Button size="lg" className="h-16 text-xl" variant="secondary" disabled={busy} onClick={onSkip}>
+            Not interested
+          </Button>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((k) => (
+          <motion.button key={k} type="button" whileTap={{ scale: 0.92 }} disabled={busy} onClick={() => press(k)} className={keyCls}>
+            {k}
+          </motion.button>
+        ))}
+        <motion.button type="button" whileTap={{ scale: 0.92 }} disabled={busy || !digits} onClick={() => setDigits("")} className={cn(keyCls, "text-xl text-muted")}>
+          Clear
+        </motion.button>
+        <motion.button type="button" whileTap={{ scale: 0.92 }} disabled={busy} onClick={() => press("0")} className={keyCls}>
+          0
+        </motion.button>
+        <motion.button type="button" whileTap={{ scale: 0.92 }} disabled={busy || !digits} onClick={() => press("back")} className={keyCls} aria-label="Delete">
+          ⌫
+        </motion.button>
+      </div>
+    </div>
+  );
 }
 
 function EmailForm({ title, note, submit, withName, busy, error, onSubmit, onSkip }: { title: string; note: string; submit: string; withName?: boolean; busy: boolean; error: string | null; onSubmit: (email: string, name: string) => void; onSkip: () => void }) {

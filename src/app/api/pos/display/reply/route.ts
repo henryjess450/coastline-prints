@@ -10,7 +10,9 @@ export const runtime = "nodejs";
 
 const body = z.object({
   popupId: z.string().min(1).max(40),
-  kind: z.enum(["email", "account", "join", "order", "dismiss", "fee-yes", "fee-no"]),
+  kind: z.enum(["email", "account", "join", "order", "dismiss", "fee-yes", "fee-no", "lookup", "redeem"]),
+  prizeId: z.string().min(1).max(40).optional(),
+  phone: z.string().trim().regex(/^\d{10,11}$/, "Type your 10-digit phone number.").optional(),
   email: z.string().trim().toLowerCase().email("That email doesn't look right.").max(200).optional(),
   name: z.string().trim().max(100).optional(),
   order: posOrderDetailsSchema.optional(),

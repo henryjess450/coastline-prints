@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { CustomerScreen } from "@/components/pos/CustomerScreen";
+import { Growing } from "./Growing";
 import type { PosScreen } from "@/lib/pos/types";
 import { listProducts } from "@/lib/shop/products.server";
 
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * DEV ONLY: the customer display at the register with made-up sales, using
- * this database's products. ?view=cart|hello|plain|paying|done, ?brand=coastline.
+ * this database's products. ?view=cart|hello|plain|paying|done|lookup|redeem|grow, ?brand=coastline.
  * 404 in production.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ view?: string; brand?: string }> }) {
@@ -30,7 +31,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
     plain: { ...cart, greeting: undefined, email: undefined, discounts: [], totalCents: totalCents + 500 },
     paying: { ...cart, payment: "CASH", tenderedCents: 10000 },
     hello: { stage: "idle", brand, greeting },
+    redeem: { ...cart, popup: { id: "preview", kind: "redeem", name: "Sam", points: 640, totalCents, prizes: [{ id: "five-off", title: "$5 off", points: 200, valueCents: 500 }, { id: "fifteen-off", title: "$15 off", points: 500, valueCents: 1500 }] } },
+    lookup: { ...cart, greeting: undefined, email: undefined, popup: { id: "preview", kind: "lookup" } },
     done: { stage: "done", brand, totalCents, email: "sam@example.test", orderNumber: "LL-1042", emailed: true, greeting },
   };
+  if (view === "grow") return <Growing base={{ ...cart, discounts: [] }} pool={lines} />;
   return <CustomerScreen screen={screens[view] ?? cart} />;
 }
