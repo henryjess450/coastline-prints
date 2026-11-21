@@ -2,7 +2,7 @@
 import { ChoiceSets } from "@/components/shop/ChoiceSets";
 import { COVER_FEE_QUESTION } from "@/components/checkout/CoverFee";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/layout/Logo";
 import { LightLabLogo } from "@/components/lightlab/LightLabLogo";
 import { OneLineLamps } from "@/components/lightlab/hero/OneLineLamps";
@@ -10,9 +10,12 @@ import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { money } from "@/lib/format";
 import { formatPickup } from "@/lib/pickup";
-import { orderDetailsError, posOrderDetailsSchema, type DisplaySlides, type PosOrderDetails, type PosPopup, type PosReply, type PosScreen } from "@/lib/pos/types";
+import { orderDetailsError, posOrderDetailsSchema, type DisplaySlides, type PosOrderDetails, type PosGreeting, type PosPopup, type PosReply, type PosScreen } from "@/lib/pos/types";
 import { pickup } from "@config/pickup";
 import { POINTS_PER_DOLLAR } from "@config/rewards";
+
+/** Points a sale earns: 2 per dollar, rounded down (same as the server's pointsFor). */
+const pointsFor = (cents: number) => Math.floor((Math.max(0, cents) * POINTS_PER_DOLLAR) / 100);
 import { AnimatedMoney, DrawnCheck, Qr, Thumb } from "./bits";
 import { IdleSlides } from "./IdleSlides";
 
@@ -46,14 +49,14 @@ export function CustomerScreen({ screen, onReply, corner, slides, quick }: { scr
         </header>
         <AnimatePresence mode="wait">
           <motion.main
-            key={`${screen.stage}-${screen.brand}`}
+            key={`${screen.stage}-${screen.brand}-${screen.stage === "idle" && screen.greeting ? "hello" : ""}`}
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             className="relative flex min-h-0 flex-1 flex-col px-8 pb-8 pt-4"
           >
-            {screen.stage === "idle" ? lightlab ? <IdleSlides slides={slides} quick={quick} /> : <Welcome lightlab={lightlab} /> : screen.stage === "done" ? <Thanks screen={screen} lightlab={lightlab} /> : <Cart screen={screen} lightlab={lightlab} />}
+            {screen.stage === "idle" ? screen.greeting ? <WelcomeBack greeting={screen.greeting} lightlab={lightlab} /> : lightlab ? <IdleSlides slides={slides} quick={quick} /> : <Welcome lightlab={lightlab} /> : screen.stage === "done" ? <Thanks screen={screen} lightlab={lightlab} /> : <Cart screen={screen} lightlab={lightlab} />}
           </motion.main>
         </AnimatePresence>
         <PopupLayer popup={screen.popup ?? null} onReply={onReply} />
@@ -89,6 +92,19 @@ function Welcome({ lightlab }: { lightlab: boolean }) {
   );
 }
 
+/** Found before anything's rung up: a big hello instead of the slideshow. */
+function WelcomeBack({ greeting, lightlab }: { greeting: PosGreeting; lightlab: boolean }) {
+  return (
+    <>
+      <div className="m-auto">
+        <Hello greeting={greeting} lightlab={lightlab} big />
+        <p className="mt-6 text-center text-2xl text-muted">Your items will show up here as they&apos;re rung up.</p>
+      </div>
+      {!lightlab && <Waves />}
+    </>
+  );
+}
+
 /** Coastline's sea along the bottom: two bands sliding by exactly one wave each loop, so they never jump. */
 function Waves() {
   const band = (y: number, amp: number) => {
@@ -114,71 +130,143 @@ function Cart({ screen, lightlab }: { screen: PosScreen; lightlab: boolean }) {
   const lines = screen.lines ?? [];
   const count = lines.reduce((n, l) => n + l.quantity, 0);
   const change = screen.payment === "CASH" && screen.tenderedCents != null ? screen.tenderedCents - (screen.totalCents ?? 0) : null;
+  const saved = (screen.discounts ?? []).reduce((s, d) => s + d.cents, 0);
+  const earns = screen.greeting ? pointsFor(screen.totalCents ?? 0) : 0;
+  // The newest line glows for a moment and scrolls into view, so it's easy to follow along.
+  const [newest, setNewest] = useState<string | null>(null);
+  const seen = useRef<Set<string> | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const lineKeys = lines.map((l) => l.key).join("|");
+  useEffect(() => {
+    const keys = lineKeys.split("|");
+    const fresh = seen.current ? keys.filter((k) => k && !seen.current!.has(k)).at(-1) ?? null : null;
+    seen.current = new Set(keys);
+    if (!fresh) return;
+    setNewest(fresh);
+    listRef.current?.querySelector(`[data-key="${CSS.escape(fresh)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const t = setTimeout(() => setNewest(null), 1800);
+    return () => clearTimeout(t);
+  }, [lineKeys]);
+
   return (
-    <div className="grid min-h-0 flex-1 gap-8 md:grid-cols-[1fr_minmax(340px,0.8fr)]">
+    <div className="grid min-h-0 flex-1 gap-8 lg:grid-cols-[1fr_minmax(380px,0.75fr)]">
       <section className="flex min-h-0 flex-col">
-        <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-muted">
-          {screen.orderFor ? `Order for ${screen.orderFor}` : "Your order"} · <AnimatedCountText n={count} /> item{count === 1 ? "" : "s"}
-        </h2>
-        <ul className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+        {screen.greeting ? (
+          <Hello greeting={screen.greeting} lightlab={lightlab} />
+        ) : (
+          <h2 className="font-display text-4xl font-bold tracking-tight">{screen.orderFor ? `Order for ${screen.orderFor}` : "Your order"}</h2>
+        )}
+        <p className="mt-1 text-xl text-muted">
+          <AnimatedCountText n={count} /> item{count === 1 ? "" : "s"}
+        </p>
+        <ul ref={listRef} className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
           <AnimatePresence initial={false}>
             {lines.map((l) => (
               <motion.li
                 key={l.key}
+                data-key={l.key}
                 layout
                 initial={{ opacity: 0, x: 40, scale: 0.96 }}
                 animate={{ opacity: 1, x: 0, scale: 1 }}
                 exit={{ opacity: 0, x: -30, height: 0, marginTop: 0 }}
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                className="flex items-center gap-4 rounded-2xl bg-surface p-3"
+                className={cn("flex items-center gap-5 rounded-3xl border-2 bg-surface p-4 transition-colors duration-700", newest === l.key ? "border-accent-line bg-accent-soft" : "border-transparent")}
               >
                 <motion.span initial={{ scale: 0.5, rotate: -8 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 500, damping: 18, delay: 0.05 }}>
-                  <Thumb line={l} size="lg" />
+                  <Thumb line={l} size="xl" />
                 </motion.span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xl font-medium">{l.name}</p>
-                  {l.detail && <p className={l.key === "card-fee" ? "text-sm text-muted" : "truncate text-muted"}>{l.detail}</p>}
+                  <p className="text-3xl font-semibold leading-tight">{l.name}</p>
+                  {l.detail && <p className={cn("mt-1 text-muted", l.key === "card-fee" ? "text-lg" : "text-xl")}>{l.detail}</p>}
+                  {l.quantity > 1 && l.cents != null && <p className="mt-1 text-lg text-faint">{money(Math.round(l.cents / l.quantity))} each</p>}
                 </div>
-                <motion.span key={l.quantity} initial={{ scale: 1.5 }} animate={{ scale: 1 }} className="rounded-full bg-surface-strong px-3 py-1 font-mono text-lg">
+                <motion.span key={l.quantity} initial={{ scale: 1.5 }} animate={{ scale: 1 }} className="rounded-full bg-surface-strong px-4 py-1.5 text-2xl font-semibold tabular-nums">
                   ×{l.quantity}
                 </motion.span>
-                <span className="w-28 shrink-0 text-right font-mono text-xl">{l.cents == null ? "" : money(l.cents)}</span>
+                <span className="w-36 shrink-0 text-right font-display text-3xl font-bold tabular-nums">{l.cents == null ? "" : money(l.cents)}</span>
               </motion.li>
             ))}
           </AnimatePresence>
         </ul>
       </section>
 
-      <section className="flex flex-col gap-4 rounded-3xl border border-line bg-surface p-6">
-        <p className={cn("mb-auto", lightlab ? "ll-accent text-3xl" : "font-display text-2xl font-semibold")}>{lightlab ? "thanks for shopping local" : "Thanks for shopping local!"}</p>
-        <dl className="space-y-2 text-lg">
+      <section className="flex flex-col gap-5 rounded-[32px] border border-line bg-surface p-7">
+        <p className={cn("mb-auto", lightlab ? "ll-accent text-4xl" : "font-display text-3xl font-semibold")}>{lightlab ? "thanks for shopping local" : "Thanks for shopping local!"}</p>
+        <dl className="space-y-2 text-2xl">
           {screen.fees?.map((f) => <Line key={f.label} label={f.label} value={money(f.cents)} />)}
           {screen.discounts?.map((d) => <Line key={d.label} label={d.label} value={`−${money(d.cents)}`} good />)}
         </dl>
-        <div className="flex items-baseline justify-between border-t border-line pt-4">
-          <span className="text-xl font-semibold">Total</span>
-          <AnimatedMoney cents={screen.totalCents ?? 0} className="font-display text-6xl font-bold" />
+        <AnimatePresence>
+          {saved > 0 && (
+            <motion.p initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ type: "spring", stiffness: 300, damping: 18 }} className="self-start rounded-full bg-success/15 px-5 py-2 text-xl font-semibold text-success">
+              You&apos;re saving {money(saved)}
+            </motion.p>
+          )}
+        </AnimatePresence>
+        <div className="flex items-baseline justify-between gap-4 border-t border-line pt-5">
+          <span className="text-3xl font-semibold">Total</span>
+          <AnimatedMoney cents={screen.totalCents ?? 0} className="font-display text-7xl font-bold" />
         </div>
         <AnimatePresence>
+          {earns > 0 && (
+            <motion.p initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex items-center gap-3 rounded-2xl bg-accent-soft p-4 text-xl">
+              <Star />
+              <span>
+                You&apos;ll earn <span className="font-semibold tabular-nums">{earns} points</span> today
+              </span>
+            </motion.p>
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
           {screen.payment && (
-            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden rounded-2xl bg-accent-soft p-4 text-lg">
+            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden rounded-2xl bg-accent-soft p-5 text-2xl">
               <p>{PAY_HINT[screen.payment]}</p>
               {change != null && change >= 0 && (
-                <p className="mt-1 text-muted">
-                  Cash {money(screen.tenderedCents!)} · Change <span className="font-semibold text-fg">{money(change)}</span>
+                <p className="mt-2 text-xl text-muted">
+                  Cash {money(screen.tenderedCents!)} · Change <span className="text-2xl font-semibold text-fg">{money(change)}</span>
                 </p>
               )}
             </motion.div>
           )}
         </AnimatePresence>
         {screen.needBy && (
-          <motion.p initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl bg-surface-strong p-4 text-lg">
+          <motion.p initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl bg-surface-strong p-5 text-xl">
             Ready for pickup by <span className="font-semibold">{dayLabel(screen.needBy)}</span>
           </motion.p>
         )}
-        {screen.email && <p className="text-muted">Receipt goes to {screen.email}</p>}
+        {screen.email && <p className="text-lg text-muted">Receipt goes to {screen.email}</p>}
       </section>
     </div>
+  );
+}
+
+/** "Hi Sam!" with their points, for a customer with an account. */
+function Hello({ greeting, lightlab, big }: { greeting: PosGreeting; lightlab: boolean; big?: boolean }) {
+  const hi = greeting.isNew ? `Welcome${greeting.name ? `, ${greeting.name}` : ""}!` : `Hi${greeting.name ? ` ${greeting.name}` : ""}, welcome back!`;
+  return (
+    <div className={big ? "text-center" : undefined}>
+      <motion.h2 initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 260, damping: 20 }} className={cn("font-display font-bold tracking-tight", big ? "text-7xl" : "text-5xl")}>
+        {hi}
+        <motion.span className="ml-3 inline-block origin-[70%_70%]" animate={{ rotate: [0, 16, -8, 16, 0] }} transition={{ duration: 1.4, delay: 0.4, ease: "easeInOut" }} aria-hidden>
+          👋
+        </motion.span>
+      </motion.h2>
+      <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className={cn("mt-3 text-muted", big ? "text-3xl" : "text-2xl", lightlab && "ll-accent")}>
+        {greeting.isNew ? "You're in! Points start with today's order." : (
+          <>
+            You have <span className="font-semibold text-fg tabular-nums">{greeting.points}</span> point{greeting.points === 1 ? "" : "s"}
+          </>
+        )}
+      </motion.p>
+    </div>
+  );
+}
+
+function Star() {
+  return (
+    <motion.svg viewBox="0 0 24 24" className="h-7 w-7 shrink-0 text-accent-text" initial={{ rotate: -30, scale: 0.6 }} animate={{ rotate: 0, scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 12 }} aria-hidden>
+      <path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill="currentColor" />
+    </motion.svg>
   );
 }
 
@@ -193,12 +281,18 @@ function Thanks({ screen, lightlab }: { screen: PosScreen; lightlab: boolean }) 
         <DrawnCheck className="h-full w-full" />
       </motion.div>
       <motion.p initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.5 }} className="mt-6 font-display text-6xl font-bold tracking-tight">
-        {screen.orderFor ? `Thank you, ${screen.orderFor}!` : "Thank you!"}
+        {screen.orderFor ? `Thank you, ${screen.orderFor}!` : screen.greeting?.name ? `Thank you, ${screen.greeting.name}!` : "Thank you!"}
       </motion.p>
       {screen.needBy && (
         <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.7 }} className="mt-4 text-2xl">
           We&apos;ll have it ready by <span className="font-semibold">{dayLabel(screen.needBy)}</span>.
           <span className="mt-1 block text-lg text-muted">Check your email to sign in and follow your order.</span>
+        </motion.p>
+      )}
+      {screen.greeting && pointsFor(screen.totalCents ?? 0) > 0 && (
+        <motion.p initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.75, type: "spring", stiffness: 260, damping: 16 }} className="mx-auto mt-5 flex w-fit items-center gap-3 rounded-full bg-accent-soft px-6 py-3 text-2xl">
+          <Star />
+          {screen.needBy ? `${pointsFor(screen.totalCents ?? 0)} points on the way, added at pickup` : `+${pointsFor(screen.totalCents ?? 0)} points added`}
         </motion.p>
       )}
       {lightlab && (

@@ -36,8 +36,8 @@ export function Qr({ value, className }: { value: string; className?: string }) 
 }
 
 /** The little picture beside a line: the product photo, a filament swatch for prints, or a tag for custom items. */
-export function Thumb({ line, size = "md" }: { line: Pick<PosLineView, "kind" | "image" | "swatch" | "name">; size?: "sm" | "md" | "lg" }) {
-  const box = size === "lg" ? "h-16 w-16 rounded-2xl" : size === "sm" ? "h-10 w-10 rounded-xl" : "h-12 w-12 rounded-xl";
+export function Thumb({ line, size = "md" }: { line: Pick<PosLineView, "kind" | "image" | "swatch" | "name">; size?: "sm" | "md" | "lg" | "xl" }) {
+  const box = size === "xl" ? "h-24 w-24 rounded-3xl" : size === "lg" ? "h-16 w-16 rounded-2xl" : size === "sm" ? "h-10 w-10 rounded-xl" : "h-12 w-12 rounded-xl";
   if (line.image) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={line.image} alt="" className={cn(box, "shrink-0 bg-surface-strong object-cover")} />;
@@ -53,7 +53,7 @@ export function Thumb({ line, size = "md" }: { line: Pick<PosLineView, "kind" | 
     );
   }
   return (
-    <span className={cn(box, "grid shrink-0 place-items-center bg-accent-soft font-display text-lg font-bold text-accent-text")} aria-hidden>
+    <span className={cn(box, "grid shrink-0 place-items-center bg-accent-soft font-display font-bold text-accent-text", size === "xl" ? "text-4xl" : "text-lg")} aria-hidden>
       {line.name.trim().charAt(0).toUpperCase() || "+"}
     </span>
   );

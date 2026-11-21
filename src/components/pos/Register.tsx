@@ -9,7 +9,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import { cn } from "@/lib/cn";
 import { money } from "@/lib/format";
 import { formatPickup } from "@/lib/pickup";
-import { orderMinDate, POS_BRANDS, type CustomLine, type PosBrand, type PosCartInput, type PosLineView, type PosOrderItem, type PosPayment, type PosPopup, type PosQuote, type PosReply, type PosSaleInput, type PosScreen } from "@/lib/pos/types";
+import { orderMinDate, POS_BRANDS, type CustomLine, type PosBrand, type PosCartInput, type PosLineView, type PosOrderItem, type PosPayment, type PosGreeting, type PosPopup, type PosQuote, type PosReply, type PosSaleInput, type PosScreen } from "@/lib/pos/types";
 import { pickup } from "@config/pickup";
 import { cardFeeFor, cardFeeWhy, type CardFeeSettings } from "@/lib/pos/card-fee";
 import { choiceIds, dealPrice, needsVariant, optionLabel, photosFor, unitPrice, type ShopProductDto } from "@/lib/shop/types";
@@ -28,6 +28,9 @@ import { centsTyped, type DeckPanelName, type DeckState, type RecentSale } from 
 
 type ProductLine = { key: string; productId: string; variantId: string | null; quantity: number; customText: string; /** Picked choice ids of the product's option sets (cord colour...). */ choices: string[] };
 type PayKind = PosPayment | "LINK";
+
+/** "Sam" from "Sam Lee"; null when there's no name to greet. */
+const firstName = (name: string | null | undefined) => name?.trim().split(/\s+/)[0] || null;
 type Done = { orderId: string; orderNumber: string; changeCents: number | null; emailed: boolean; screen: PosScreen; /** Saved on this iPad to send when back online. */ offline?: boolean };
 
 /** A sale rung up with no internet, kept on this iPad until the site takes it. */
@@ -115,6 +118,8 @@ export function Register({ products, printOptions, links, markets }: { products:
   const [files, setFiles] = useState<FileLine[]>([]);
   const [codes, setCodes] = useState<string[]>([]);
   const [customer, setCustomer] = useState({ name: "", email: "", phone: "", notes: "" });
+  /** A customer with an account (found with the lookup, or just joined): the display greets them. Only while their email is the sale's. */
+  const [member, setMember] = useState<(PosGreeting & { email: string }) | null>(null);
   // Rewards points spent on this sale (a one-use coupon in `codes`); undone if the sale is cleared unpaid.
   const [redeemed, setRedeemed] = useState<RegisterRedeemed | null>(null);
   const [popup, setPopup] = useState<PosPopup | null>(null);
@@ -282,13 +287,16 @@ export function Register({ products, printOptions, links, markets }: { products:
   const total = shownQuote?.ok ? shownQuote.totalCents : null;
   const tenderedCents = pay === "CASH" ? dollars(tendered) : null;
 
+  // The greeting, only while the found customer is still the one on the sale.
+  const greeting: PosGreeting | null = useMemo(() => (member && member.email === customer.email.trim().toLowerCase() ? { name: member.name, points: member.points, isNew: member.isNew } : null), [member, customer.email]);
+
   // What the customer sees.
   const screen: PosScreen = useMemo(() => {
     if (done) return { ...done.screen, popup };
-    const base = { brand, popup, email: customer.email || undefined, orderFor: order?.firstName, needBy: order?.needBy ?? undefined };
+    const base = { brand, popup, email: customer.email || undefined, orderFor: order?.firstName, needBy: order?.needBy ?? undefined, greeting: greeting ?? undefined };
     if (empty || !shownQuote) return { stage: "idle", ...base };
     return { stage: "cart", ...base, lines: shownQuote.lines, fees: shownQuote.fees, discounts: shownQuote.discounts, totalCents: shownQuote.totalCents, payment: pay, tenderedCents: tenderedCents != null && !Number.isNaN(tenderedCents) ? tenderedCents : null };
-  }, [done, empty, shownQuote, brand, pay, tenderedCents, customer.email, popup, order]);
+  }, [done, empty, shownQuote, brand, pay, tenderedCents, customer.email, popup, order, greeting]);
 
   // Push it to the paired display (lightly debounced so typing doesn't flood it).
   const lastPushed = useRef("");
@@ -338,6 +346,7 @@ export function Register({ products, printOptions, links, markets }: { products:
     if (r.email) setCustomer((c) => ({ ...c, email: r.email!, name: c.name || r.name || "" }));
     if (r.kind === "email") say(`Receipt will go to ${r.email}`);
     if (r.kind === "join") say(r.created ? `${r.name || r.email} joined LightLab updates` : `${r.email} is already on the LightLab list (opted back in)`);
+    if (r.kind === "account" && r.email) setMember({ email: r.email.toLowerCase(), name: firstName(r.name), points: 0, isNew: r.created });
     if (r.kind === "account") say(r.created ? `Welcome ${r.name || r.email}! Account made, sign-in link on its way.` : `${r.email} already has an account. Points go there.`);
     if (r.kind === "dismiss") say("Customer closed the popup");
   }, []);
@@ -449,6 +458,7 @@ export function Register({ products, printOptions, links, markets }: { products:
     setFiles([]);
     setCodes([]);
     setCustomer({ name: "", email: "", phone: "", notes: "" });
+    setMember(null);
     setPopup(null);
     setPay(null);
     setTendered("");
@@ -504,7 +514,7 @@ export function Register({ products, printOptions, links, markets }: { products:
       // Added to what's saved right now (not this render's copy), so a send finishing at the same moment can't drop it.
       setQueue([...readQueue(), { body: kept, label: shownQuote.lines.map((l) => `${l.quantity} × ${l.name}`).join(", "), totalCents: shownQuote.totalCents, at: kept.offline!.at }]);
       const change = payment === "CASH" && tenderedCents != null ? tenderedCents - shownQuote.totalCents : null;
-      const thanks: PosScreen = { stage: "done", brand, lines: shownQuote.lines, totalCents: shownQuote.totalCents, payment, email: customer.email || undefined, popup: null };
+      const thanks: PosScreen = { stage: "done", brand, lines: shownQuote.lines, totalCents: shownQuote.totalCents, payment, email: customer.email || undefined, popup: null, greeting: greeting ?? undefined };
       setPopup(null);
       setPay(null);
       setDone({ orderId: "", orderNumber: "Saved on this iPad", changeCents: change, emailed: false, screen: thanks, offline: true });
@@ -532,7 +542,7 @@ export function Register({ products, printOptions, links, markets }: { products:
         if (out.quote) setQuote(out.quote);
         throw new Error(out.error ?? "Couldn't ring up the sale.");
       }
-      const thanks: PosScreen = { stage: "done", brand, lines: shownQuote.lines, totalCents: shownQuote.totalCents, payment: squarePaymentId ? "LINK" : payment, email: customer.email || undefined, orderFor: order?.needBy ? order.firstName : undefined, needBy: order?.needBy ?? undefined, orderNumber: out.orderNumber, emailed: out.emailed, popup: null };
+      const thanks: PosScreen = { stage: "done", brand, lines: shownQuote.lines, totalCents: shownQuote.totalCents, payment: squarePaymentId ? "LINK" : payment, email: customer.email || undefined, orderFor: order?.needBy ? order.firstName : undefined, needBy: order?.needBy ?? undefined, orderNumber: out.orderNumber, emailed: out.emailed, popup: null, greeting: greeting ?? undefined };
       lastPushed.current = JSON.stringify(thanks); // the server already showed it on the display
       setPopup(null);
       setPay(null);
@@ -1159,7 +1169,11 @@ export function Register({ products, printOptions, links, markets }: { products:
             autoFocus={lookupFocus}
             pad={{ q: lookup.q, setQ: (q) => setLookup((l) => ({ ...l, q, status: "idle" })), enter: lookup.enter, onResult: (r) => setLookup((l) => ({ ...l, status: r.status, name: r.name ?? null })) }}
             redeemed={redeemed}
-            onUse={(p) => setCustomer((c) => ({ ...c, name: p.name || c.name, email: p.email, phone: p.phone || c.phone }))}
+            onUse={(p) => {
+              setCustomer((c) => ({ ...c, name: p.name || c.name, email: p.email, phone: p.phone || c.phone }));
+              // Only people with an account get a hello on the display (not someone we've only seen on an old order).
+              setMember(p.hasAccount ? { email: p.email.toLowerCase(), name: firstName(p.name), points: p.points } : null);
+            }}
             onRedeem={(r) => {
               setDone(null);
               setRedeemed(r);

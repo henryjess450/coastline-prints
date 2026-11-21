@@ -222,7 +222,11 @@ export type PosScreen = {
   orderNumber?: string;
   emailed?: boolean;
   popup?: PosPopup | null;
+  /** A customer with an account the cashier found (or who just joined): greeted by first name, with their points. */
+  greeting?: PosGreeting;
 };
+
+export type PosGreeting = { name: string | null; points: number; /** Joined at the register just now. */ isNew?: boolean };
 
 /** "4KX7Q2": no 0/O or 1/I, easy to read across a table. */
 export const PAIR_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
