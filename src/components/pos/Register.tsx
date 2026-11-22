@@ -130,6 +130,9 @@ export function Register({ products, printOptions, links, markets }: { products:
   const [quotedFor, setQuotedFor] = useState("");
   /** Scan to pay with the card fee on: the customer's answer to covering it (null = not asked yet). */
   const [coverFee, setCoverFee] = useState<boolean | null>(null);
+  /** Scan to pay asks "Would you like to cover our payment processing fees?" (when the fee is on in admin). Switch off on this device to never ask. */
+  const [askFee, setAskFee] = useState(true);
+  const feeSettings = askFee ? links.cardFee : null;
   /** No internet: the register prices lamps and custom items itself and keeps sales here until it's back. */
   const [offline, setOffline] = useState(false);
   const [queue, setQueueState] = useState<QueuedSale[]>([]);
@@ -199,6 +202,7 @@ export function Register({ products, printOptions, links, markets }: { products:
     const m = store.get("market");
     setMarketId(m && markets.some((x) => x.id === m) ? m : null);
     setAskJoin(store.get("ask-join") !== "off");
+    setAskFee(store.get("ask-fee") !== "off");
     if (lockedOn()) setLock({ mode: "locked", pin: "", first: "", error: null });
     try {
       setRecent(JSON.parse(store.get("recent") ?? "[]"));
@@ -247,9 +251,9 @@ export function Register({ products, printOptions, links, markets }: { products:
       custom: custom.map(({ name, unitCents, quantity }) => ({ name, unitCents, quantity })),
       codes,
       email: customer.email.trim(),
-      cardFee: pay === "LINK" && !!links.cardFee && coverFee === true,
+      cardFee: pay === "LINK" && !!feeSettings && coverFee === true,
     }),
-    [brand, files, lines, custom, codes, customer.email, pay, links.cardFee, coverFee],
+    [brand, files, lines, custom, codes, customer.email, pay, feeSettings, coverFee],
   );
   const empty = !files.length && !lines.length && !custom.length;
 
@@ -286,10 +290,26 @@ export function Register({ products, printOptions, links, markets }: { products:
   const shownQuote = empty ? null : quote;
   const total = shownQuote?.ok ? shownQuote.totalCents : null;
   // For the reply handler, which is set up once: the running total, who the customer is, and any reward already used.
-  const live = useRef({ total: 0, member: null as typeof member, redeemed: null as RegisterRedeemed | null });
+  const live = useRef({ total: 0, member: null as typeof member, redeemed: null as RegisterRedeemed | null, registerId: null as string | null });
   useEffect(() => {
-    live.current = { total: shownQuote?.totalCents ?? 0, member, redeemed };
-  }, [shownQuote, member, redeemed]);
+    live.current = { total: shownQuote?.totalCents ?? 0, member, redeemed, registerId };
+  }, [shownQuote, member, redeemed, registerId]);
+  /** Whose points we've already asked about this sale, so a second lookup doesn't ask again. */
+  const askedRedeem = useRef<string | null>(null);
+  /**
+   * A customer with an account was found, by any lookup (the display's number
+   * pad, the Customer button, the Stream Deck): with enough points for a
+   * reward, the customer is asked which one to use today, or to save them.
+   */
+  const askRedeem = useCallback((email: string, name: string | null, points: number) => {
+    const choices = registerPrizes().filter((p) => p.points <= points);
+    if (!choices.length || live.current.redeemed || askedRedeem.current === email) return false;
+    askedRedeem.current = email;
+    setPopup({ id: popupId(), kind: "redeem", name, points, totalCents: live.current.total, prizes: choices });
+    // No paired display: turn this iPad around to ask.
+    if (!live.current.registerId) setFlip(true);
+    return true;
+  }, []);
   const tenderedCents = pay === "CASH" ? dollars(tendered) : null;
 
   // The greeting, only while the found customer is still the one on the sale.
@@ -355,8 +375,7 @@ export function Register({ products, printOptions, links, markets }: { products:
       setMember({ email, name: firstName(r.name), points: r.points ?? 0 });
       say(`Found ${r.name || email} · ${r.points ?? 0} points`);
       // Enough points for a reward: ask which one to use today (or save them).
-      const choices = registerPrizes().filter((p) => p.points <= (r.points ?? 0));
-      if (choices.length && !live.current.redeemed) setPopup({ id: popupId(), kind: "redeem", name: firstName(r.name), points: r.points ?? 0, totalCents: live.current.total, prizes: choices });
+      askRedeem(email, firstName(r.name), r.points ?? 0);
       return;
     }
     if (r.kind === "redeem" && r.prizeId) {
@@ -382,7 +401,7 @@ export function Register({ products, printOptions, links, markets }: { products:
     if (r.kind === "account" && r.email) setMember({ email: r.email.toLowerCase(), name: firstName(r.name), points: 0, isNew: r.created });
     if (r.kind === "account") say(r.created ? `Welcome ${r.name || r.email}! Account made, sign-in link on its way.` : `${r.email} already has an account. Points go there.`);
     if (r.kind === "dismiss") say("Customer closed the popup");
-  }, []);
+  }, [askRedeem]);
 
   // Pick up answers from the paired display.
   const seenReply = useRef<string | null>(null);
@@ -422,7 +441,7 @@ export function Register({ products, printOptions, links, markets }: { products:
       if (!found?.hasAccount) return res && (res.ok || res.status === 404) ? "We couldn't find an account with that number." : "That didn't work. Try again.";
       handleReply({ popupId: a.popupId, kind: "lookup", email: found.email, name: found.name || undefined, phone: found.phone || a.phone, points: found.points, at: Date.now() });
       // Stay turned around when they have points to spend: the reward question comes next.
-      if (registerPrizes().some((p) => p.points <= found.points) && !redeemed) return null;
+      if (askedRedeem.current === found.email.toLowerCase()) return null;
     } else if (a.kind === "redeem" && a.prizeId) {
       handleReply({ popupId: a.popupId, kind: "redeem", prizeId: a.prizeId, at: Date.now() });
     } else if (a.kind === "join" && a.email) {
@@ -502,6 +521,7 @@ export function Register({ products, printOptions, links, markets }: { products:
     setCodes([]);
     setCustomer({ name: "", email: "", phone: "", notes: "" });
     setMember(null);
+    askedRedeem.current = null;
     setPopup(null);
     setPay(null);
     setTendered("");
@@ -675,10 +695,10 @@ export function Register({ products, printOptions, links, markets }: { products:
   useEffect(() => {
     if (pay !== "LINK" || link || linkMaking.current || !shownQuote?.ok || quotedFor !== JSON.stringify(cart)) return;
     // Card fee on: ask the customer first (on the display, or this iPad turned around). The link waits for the answer.
-    if (links.cardFee && coverFee == null) {
+    if (feeSettings && coverFee == null) {
       if (feeAskedFor.current !== attemptId) {
         feeAskedFor.current = attemptId;
-        show({ id: popupId(), kind: "fee-ask", feeCents: cardFeeFor(shownQuote.totalCents, links.cardFee), why: cardFeeWhy(links.cardFee) });
+        show({ id: popupId(), kind: "fee-ask", feeCents: cardFeeFor(shownQuote.totalCents, feeSettings), why: cardFeeWhy(feeSettings) });
       }
       return;
     }
@@ -698,7 +718,7 @@ export function Register({ products, printOptions, links, markets }: { products:
         linkMaking.current = false;
       }
     })();
-  }, [pay, link, shownQuote, quotedFor, cart, attemptId, brand, coverFee, links.cardFee]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pay, link, shownQuote, quotedFor, cart, attemptId, brand, coverFee, feeSettings]); // eslint-disable-line react-hooks/exhaustive-deps
   const feeAskedFor = useRef<string | null>(null);
 
   /** The customer's answer (from the display, or told to the cashier): a fresh link is made with or without the fee. */
@@ -840,7 +860,7 @@ export function Register({ products, printOptions, links, markets }: { products:
     sendTiles: sendTiles(brand, links, source).map((t) => ({ id: t.id, title: t.deck[0], sub: t.deck[1] })),
     showing: tileShowing(sendTiles(brand, links, source), popup),
     staff: { on: staff, step: staff || staffDraft.pin.length < 4 ? "pin" : "again", digits: staff || staffDraft.pin.length < 4 ? staffDraft.pin.length : staffDraft.again.length, error: staffDraft.error },
-    feeAsk: pay === "LINK" && !!links.cardFee && coverFee == null && !done,
+    feeAsk: pay === "LINK" && !!feeSettings && coverFee == null && !done,
     lock: { mode: lock.mode, digits: lock.pin.length, error: lock.error },
   };
   const deckActions: DeckActions = {
@@ -990,6 +1010,21 @@ export function Register({ products, printOptions, links, markets }: { products:
                 className="h-4 w-4 accent-[var(--accent)]"
               />
               Check if they have an acct with us
+            </label>
+          )}
+          {!staff && links.cardFee && (
+            <label className="flex items-center gap-2 text-sm text-muted" title="Scan to pay asks the customer to cover the card processing fee. Off: never asked, no fee added.">
+              <input
+                type="checkbox"
+                checked={askFee}
+                onChange={(e) => {
+                  setAskFee(e.target.checked);
+                  store.set("ask-fee", e.target.checked ? null : "off");
+                  setCoverFee(null);
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              Ask to cover card fees
             </label>
           )}
         </div>
@@ -1223,11 +1258,18 @@ export function Register({ products, printOptions, links, markets }: { products:
             redeemed={redeemed}
             onUse={(p) => {
               setCustomer((c) => ({ ...c, name: p.name || c.name, email: p.email, phone: p.phone || c.phone }));
-              // Only people with an account get a hello on the display (not someone we've only seen on an old order).
+              // Only people with an account get a hello on the display (not someone we've only seen on an old order),
+              // and the points question, same as when they find themselves on the display.
               setMember(p.hasAccount ? { email: p.email.toLowerCase(), name: firstName(p.name), points: p.points } : null);
+              if (p.hasAccount && askRedeem(p.email.toLowerCase(), firstName(p.name), p.points)) {
+                setPanel(null);
+                say(`Asking ${firstName(p.name) ?? "them"} which reward to use`);
+              }
             }}
             onRedeem={(r) => {
               setDone(null);
+              // Picked here instead: the question on the display goes away.
+              setPopup((x) => (x?.kind === "redeem" ? null : x));
               setRedeemed(r);
               setCodes((cs) => [...cs.filter((c) => c !== r.code), r.code]);
             }}
@@ -1348,7 +1390,7 @@ export function Register({ products, printOptions, links, markets }: { products:
               ) : (
                 <p className="text-muted">Set ETRANSFER_EMAIL on the server to show where to send it.</p>
               ))}
-            {pay === "LINK" && links.cardFee && !(popup?.kind === "card-link" && popup.paid) && (
+            {pay === "LINK" && feeSettings && !(popup?.kind === "card-link" && popup.paid) && (
               <div className="rounded-2xl bg-surface p-3 text-sm">
                 <p className="font-medium">Card processing fee</p>
                 <p className="text-xs text-muted">
