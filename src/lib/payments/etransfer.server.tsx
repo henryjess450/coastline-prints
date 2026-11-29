@@ -20,12 +20,16 @@ import { findPaymentCodes, parseInteracEmail, paymentCode, type EtransferPublic 
  * Interac e-Transfer payments, matched from the deposit emails Interac sends
  * to the shop's inbox (read over IMAP). In .env:
  *   ETRANSFER_EMAIL            where customers send money (the Autodeposit address)
- *   ETRANSFER_IMAP_HOST/PORT   the mail server (Titan: imap.titan.email, 993)
+ *   ETRANSFER_IMAP_HOST/PORT   the mail server (Gmail: imap.gmail.com, 993; filled in for a Gmail address)
  *   ETRANSFER_IMAP_USER        the mailbox the Interac emails land in
- *   ETRANSFER_IMAP_PASSWORD    its password
+ *   ETRANSFER_IMAP_PASSWORD    its password (Gmail: an App Password, spaces are fine)
  */
 export function etransferSettings() {
-  const { ETRANSFER_EMAIL: email, ETRANSFER_IMAP_HOST: host, ETRANSFER_IMAP_USER: user, ETRANSFER_IMAP_PASSWORD: pass } = process.env;
+  const { ETRANSFER_EMAIL: email, ETRANSFER_IMAP_USER: user } = process.env;
+  const gmail = /@(gmail|googlemail)\.com$/i.test(user ?? "");
+  const host = process.env.ETRANSFER_IMAP_HOST || (gmail ? "imap.gmail.com" : "");
+  // Google shows App Passwords in groups of four ("abcd efgh ijkl mnop").
+  const pass = gmail ? process.env.ETRANSFER_IMAP_PASSWORD?.replace(/\s+/g, "") : process.env.ETRANSFER_IMAP_PASSWORD;
   if (!cfg.enabled || !email || !host || !user || !pass) return null;
   return { email, host, port: Number(process.env.ETRANSFER_IMAP_PORT || 993), user, pass };
 }

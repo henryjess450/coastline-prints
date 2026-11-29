@@ -106,16 +106,18 @@ Customers can pay by e-Transfer (with a discount, set in `config/payments.ts`). 
 a code like `PAY-7K4QX` to put in the e-Transfer message, then waits. The site reads the deposit
 email Interac sends you and confirms the order on its own, usually within a minute.
 
-1. In Scotiabank, turn on **Autodeposit** for the address customers will send to (e.g. sales@henryjess.ca).
+1. In Scotiabank, turn on **Autodeposit** for the address customers will send to (henryjess450@gmail.com).
    Autodeposit is what makes the money land without a security question.
-2. Make sure Interac's emails reach a mailbox the site can read. Here they're forwarded to hello@henryjess.ca (Titan).
+2. The site reads that Gmail inbox for Interac's deposit emails. Gmail needs an **App Password**
+   for it: sign in to henryjess450@gmail.com, turn on 2-Step Verification if it isn't, then go to
+   https://myaccount.google.com/apppasswords and make one named "Coastline e-Transfers".
 3. Add to `.env` (or run `windows\update-env.ps1` to add the empty settings, then fill them in):
    ```
-   ETRANSFER_EMAIL="sales@henryjess.ca"        # shown to customers: where to send it
-   ETRANSFER_IMAP_HOST="imap.titan.email"
+   ETRANSFER_EMAIL="henryjess450@gmail.com"      # shown to customers: where to send it
+   ETRANSFER_IMAP_HOST="imap.gmail.com"
    ETRANSFER_IMAP_PORT="993"
-   ETRANSFER_IMAP_USER="hello@henryjess.ca"    # the mailbox the Interac emails land in
-   ETRANSFER_IMAP_PASSWORD="..."               # that mailbox's password
+   ETRANSFER_IMAP_USER="henryjess450@gmail.com"  # the inbox the Interac emails land in
+   ETRANSFER_IMAP_PASSWORD="abcd efgh ijkl mnop" # the App Password from step 2
    ```
 4. Restart (`docker compose up -d --build`). The e-Transfer option appears at checkout.
 5. Send yourself a $1 e-Transfer with any message, then check what the site reads:
