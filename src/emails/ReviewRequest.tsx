@@ -1,19 +1,18 @@
 import { Section } from "@react-email/components";
-import { EmailLayout, H1, P, PillButton } from "./components/Layout";
+import type { Copy } from "@/lib/email/copy/types";
+import type { reviewRequestEmail } from "@/lib/email/copy/defs/customers";
+import { EmailLayout, H1, Paras, PillButton } from "./components/Layout";
 
 /** A day after pickup or delivery: one plain ask for a Google review. */
-export function ReviewRequest({ firstName, orderNumber, shipped, reviewUrl, problemDays }: { firstName: string; orderNumber: string; shipped: boolean; reviewUrl: string; problemDays: number }) {
+export function ReviewRequest({ shipped, reviewUrl, copy }: { shipped: boolean; reviewUrl: string; copy: Copy<typeof reviewRequestEmail> }) {
   return (
-    <EmailLayout preview="How did your print turn out?">
-      <H1>How did your print turn out, {firstName}?</H1>
-      <P muted>
-        Thanks for {shipped ? "ordering" : "picking up"} order <strong>{orderNumber}</strong>. If you have a minute, a quick Google review helps a small Victoria shop more than anything else. It&apos;s how other people
-        nearby find us.
-      </P>
+    <EmailLayout preview={copy.subject}>
+      <H1>{copy.heading}</H1>
+      <Paras muted text={shipped ? copy.bodyShipped : copy.body} />
       <Section style={{ margin: "18px 0 8px" }}>
-        <PillButton href={reviewUrl}>Leave a Google review</PillButton>
+        <PillButton href={reviewUrl}>{copy.button}</PillButton>
       </Section>
-      <P muted>Something not right with your print? Just reply to this email within {problemDays} days and we&apos;ll sort it out.</P>
+      <Paras muted text={copy.problem} />
     </EmailLayout>
   );
 }

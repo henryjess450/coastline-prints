@@ -14,6 +14,9 @@ import { StatusUpdate } from "@/emails/StatusUpdate";
 import { money } from "@/lib/format";
 import { statusInfo } from "@/lib/orders/status";
 import type { OrderEmailData } from "./data";
+import { emailCopy } from "./copy/server";
+import { readyForPickupEmail, shippedEmail, statusUpdateEmail } from "./copy/defs/orders";
+import { customerReceiptEmail, lightlabOrderConfirmedEmail, lightlabStandReceiptEmail, ownerNewOrderEmail } from "./copy/defs/orders-more";
 import type { EmailAttachment, OutgoingEmail } from "./transport";
 
 export const EMAIL_TEMPLATES = ["customer-receipt", "owner-new-order", "ready-for-pickup", "shipped", "status-update"] as const;
@@ -25,6 +28,8 @@ export async function buildEmail(template: EmailTemplate, d: OrderEmailData, opt
   let replyTo: string | undefined = privateSite.ownerEmail;
   let subject: string;
   let node: React.ReactElement;
+  const first = d.customerName.split(/\s+/)[0];
+  const vars = { firstName: first, name: d.customerName, orderNumber: d.orderNumber, total: money(d.totalCents) };
 
   // A shipped order must never get the pickup-address email, whatever was queued.
   if (template === "ready-for-pickup" && d.fulfillment === "SHIP") template = "shipped";
@@ -33,33 +38,49 @@ export async function buildEmail(template: EmailTemplate, d: OrderEmailData, opt
     case "customer-receipt":
       // LightLab has its own designs: one for website orders, one for sales made at the stand or kiosk.
       if (d.lightlab && d.inPerson) {
-        subject = `Your LightLab receipt (${d.orderNumber})`;
-        node = <LightLabStandReceipt d={d} signInUrl={opts.signInUrl} />;
+        const copy = await emailCopy(lightlabStandReceiptEmail, { ...vars, firstNameComma: first ? `, ${first}` : "" });
+        subject = copy.subject;
+        node = <LightLabStandReceipt d={d} signInUrl={opts.signInUrl} copy={copy} />;
       } else if (d.lightlab) {
-        subject = `Your LightLab order ${d.orderNumber} is confirmed`;
-        node = <LightLabOrderConfirmed d={d} signInUrl={opts.signInUrl} />;
+        const lamps = d.items.reduce((n, i) => n + i.quantity, 0);
+        const copy = await emailCopy(lightlabOrderConfirmedEmail, { ...vars, lamp: lamps === 1 ? "lamp" : "lamps", itThem: lamps === 1 ? "it" : "them", yourLamps: lamps === 1 ? "Your lamp is" : "Your lamps are" });
+        subject = copy.subject;
+        node = <LightLabOrderConfirmed d={d} signInUrl={opts.signInUrl} copy={copy} />;
       } else {
-        subject = `Your Coastline Prints order ${d.orderNumber} is confirmed`;
-        node = <CustomerReceipt d={d} signInUrl={opts.signInUrl} />;
+        const copy = await emailCopy(customerReceiptEmail, vars);
+        subject = copy.subject;
+        node = <CustomerReceipt d={d} signInUrl={opts.signInUrl} copy={copy} />;
       }
       break;
-    case "owner-new-order":
+    case "owner-new-order": {
       to = privateSite.ownerEmail;
       replyTo = d.customerEmail;
-      subject = `New order ${d.orderNumber}: ${money(d.totalCents)} from ${d.customerName}`;
-      node = <OwnerNewOrder d={d} />;
+      const copy = await emailCopy(ownerNewOrderEmail, { ...vars, pieces: d.items.reduce((n, i) => n + i.quantity, 0), grams: d.totalGrams.toFixed(0), hours: d.totalHoursLabel });
+      subject = copy.subject;
+      node = <OwnerNewOrder d={d} copy={copy} />;
       break;
+    }
     case "ready-for-pickup":
-      subject = `Your order ${d.orderNumber} is ready for pickup`;
-      node = <ReadyForPickup d={d} pickupWindowDays={legal.pickupWindowDays} />;
+      {
+        const copy = await emailCopy(readyForPickupEmail, { ...vars, pickupDays: legal.pickupWindowDays });
+        subject = copy.subject;
+        node = <ReadyForPickup d={d} copy={copy} />;
+      }
       break;
     case "shipped":
-      subject = `Your order ${d.orderNumber} has shipped`;
-      node = <Shipped d={d} note={opts.note} />;
+      {
+        const copy = await emailCopy(shippedEmail, { ...vars, tracking: d.tracking?.number ?? "" });
+        subject = copy.subject;
+        node = <Shipped d={d} note={opts.note} copy={copy} />;
+      }
       break;
     case "status-update":
-      subject = `Order ${d.orderNumber}: ${statusInfo(d.status, d.fulfillment).label}`;
-      node = <StatusUpdate d={d} note={opts.note} />;
+      {
+        const s = statusInfo(d.status, d.fulfillment);
+        const copy = await emailCopy(statusUpdateEmail, { ...vars, status: s.label, statusMessage: s.customer });
+        subject = copy.subject;
+        node = <StatusUpdate d={d} note={opts.note} copy={copy} />;
+      }
       break;
   }
 

@@ -35,6 +35,15 @@ ENV NODE_ENV=production \
 COPY --from=build /app ./
 RUN mkdir -p /app/data /app/storage /app/backups \
  && chown -R node:node /app/data /app/storage /app/backups /app/.next
+# Optional: OrcaSlicer for auto-slicing on-demand prints (PRINTING.md).
+#   docker compose build --build-arg ORCA_APPIMAGE_URL=https://github.com/.../OrcaSlicer_Linux_....AppImage
+ARG ORCA_APPIMAGE_URL=""
+RUN if [ -n "$ORCA_APPIMAGE_URL" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends curl ca-certificates libgl1 libegl1 libgtk-3-0 libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
+      && curl -fsSL "$ORCA_APPIMAGE_URL" -o /tmp/orca.AppImage && chmod +x /tmp/orca.AppImage \
+      && cd /opt && /tmp/orca.AppImage --appimage-extract >/dev/null && mv squashfs-root orca && rm /tmp/orca.AppImage \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
 USER node
 EXPOSE 3100
 # Apply any new database migrations, then start the server.

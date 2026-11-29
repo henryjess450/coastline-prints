@@ -4,7 +4,7 @@ import { releaseDrops } from "@/lib/shop/emails";
 import { checkInbox, etransferSettings, expireEtransfers, hasWaitingEtransfers } from "@/lib/payments/etransfer.server";
 
 const INTERVAL_MS = 60_000;
-const g = globalThis as unknown as { __outboxTimer?: NodeJS.Timeout; __cleanupTimer?: NodeJS.Timeout; __etransferTimer?: NodeJS.Timeout };
+const g = globalThis as unknown as { __machineTimer?: NodeJS.Timeout; __outboxTimer?: NodeJS.Timeout; __cleanupTimer?: NodeJS.Timeout; __etransferTimer?: NodeJS.Timeout };
 
 // Drops that just went live email their waiting list first, so it goes out on the same tick.
 const tick = () =>
@@ -44,4 +44,16 @@ if (!g.__etransferTimer && etransferSettings()) {
   setTimeout(run, 20_000).unref?.();
   g.__etransferTimer = setInterval(run, 60_000);
   g.__etransferTimer.unref?.();
+}
+
+// On-demand printing: prepare paid orders, start approved prints when the printer, plate and clock allow.
+// Only where a printer is connected (BAMBU_*_HOST in .env).
+if (!g.__machineTimer && Object.keys(process.env).some((k) => /^BAMBU_.+_HOST$/.test(k))) {
+  const run = () =>
+    import("@/lib/bambu/jobs")
+      .then((m) => m.machineTick())
+      .catch((err) => console.error("[machine]", err));
+  setTimeout(run, 30_000).unref?.();
+  g.__machineTimer = setInterval(run, 60_000);
+  g.__machineTimer.unref?.();
 }

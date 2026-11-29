@@ -20,7 +20,7 @@ export function ResizePanel({ item, derived }: { item: CartItem; derived: ItemDe
   const pct = item.scale.x * 100;
   const sliderVal = Math.min(1000, Math.max(0, ((Math.log10(pct) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * 1000));
   const fits = derived.assignment?.ok ?? true;
-  const notFitting = derived.assignment && !derived.assignment.ok && derived.assignment.reason === "too-large" ? derived.assignment : null;
+  const notFitting = derived.assignment && !derived.assignment.ok && (derived.assignment.reason === "too-large" || (derived.assignment.reason === "out-of-service" && !!derived.assignment.largest)) ? derived.assignment : null;
 
   return (
     <div className="space-y-6">

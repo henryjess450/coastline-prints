@@ -4,12 +4,14 @@ import { render, toPlainText } from "@react-email/render";
 import { etransfer as cfg } from "@config/payments";
 import { pickup } from "@config/pickup";
 import { privateSite } from "@config/private.server";
-import { EtransferInstructions } from "@/emails/EtransferInstructions";
+import { EtransferInstructions, type EtransferEmailData } from "@/emails/EtransferInstructions";
 import { logError } from "@/lib/api";
 import { releaseCodes } from "@/lib/codes/server";
 import { db } from "@/lib/db";
 import { appUrl } from "@/lib/email/data";
 import type { OutgoingEmail } from "@/lib/email/transport";
+import { emailCopy } from "@/lib/email/copy/server";
+import { etransferInstructionsEmail } from "@/lib/email/copy/defs/customers";
 import { sendNotificationsSoon } from "@/lib/notify/kick";
 import { finalizeCheckout } from "@/lib/orders/finalize";
 import { findPaymentCodes, parseInteracEmail, paymentCode, type EtransferPublic } from "./etransfer";
@@ -57,8 +59,20 @@ export async function buildEtransferEmail(checkoutId: string): Promise<OutgoingE
     deadline: fmtTime(co.expiresAt ?? new Date()),
     waitUrl: `${appUrl()}/pay/${co.idempotencyKey}`,
   };
-  const html = await render(<EtransferInstructions d={d} />);
-  return { to: co.customerEmail, replyTo: privateSite.ownerEmail, subject: `Send ${(co.totalCents / 100).toFixed(2)} by e-Transfer to finish order ${co.etransferCode}`, html, text: toPlainText(html) };
+  return renderEtransferEmail(co.customerEmail, d);
+}
+
+/** The email itself, from plain data (also used by the Admin > Emails preview). */
+export async function renderEtransferEmail(to: string, d: EtransferEmailData): Promise<OutgoingEmail> {
+  const copy = await emailCopy(etransferInstructionsEmail, {
+    firstName: d.customerName.split(/\s+/)[0],
+    amount: money(d.amountCents),
+    amountNumber: (d.amountCents / 100).toFixed(2),
+    code: d.code,
+    deadline: d.deadline,
+  });
+  const html = await render(<EtransferInstructions d={d} copy={copy} />);
+  return { to, replyTo: privateSite.ownerEmail, subject: copy.subject, html, text: toPlainText(html) };
 }
 
 /**

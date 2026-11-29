@@ -1,16 +1,15 @@
 import { Link, Section, Text } from "@react-email/components";
 import type { OrderEmailData } from "@/lib/email/data";
-import { accentFor, colors, EmailLayout, H1, Label, P, PillButton, ShipToBox } from "./components/Layout";
+import type { Copy } from "@/lib/email/copy/types";
+import type { shippedEmail } from "@/lib/email/copy/defs/orders";
+import { accentFor, EmailLayout, H1, Label, P, Paras, PillButton, ShipToBox } from "./components/Layout";
 
-export function Shipped({ d, note }: { d: OrderEmailData; note?: string | null }) {
-  const first = d.customerName.split(/\s+/)[0];
+export function Shipped({ d, note, copy }: { d: OrderEmailData; note?: string | null; copy: Copy<typeof shippedEmail> }) {
   const accent = accentFor(d.lightlab);
   return (
-    <EmailLayout preview={`Order ${d.orderNumber} is on its way`} brand={d.lightlab ? "lightlab" : "coastline"}>
-      <H1>Good news, {first}. Your order has shipped!</H1>
-      <P muted>
-        Order <strong style={{ color: colors.text }}>{d.orderNumber}</strong> is packed and on its way with Canada Post.
-      </P>
+    <EmailLayout preview={copy.subject} brand={d.lightlab ? "lightlab" : "coastline"}>
+      <H1>{copy.heading}</H1>
+      <Paras muted text={copy.intro} />
       {note && <P>{note}</P>}
 
       {d.tracking && (
@@ -24,7 +23,7 @@ export function Shipped({ d, note }: { d: OrderEmailData; note?: string | null }
         </>
       )}
 
-      {!d.tracked && <P muted>It&apos;s in a padded bubble mailer sent by Lettermail, so there&apos;s no tracking number. It usually arrives within a few business days.</P>}
+      {!d.tracked && <Paras muted text={copy.untracked} />}
 
       {d.shipTo && (
         <>
@@ -41,9 +40,9 @@ export function Shipped({ d, note }: { d: OrderEmailData; note?: string | null }
       ))}
 
       <Section style={{ marginTop: 18 }}>
-        <PillButton accent={accent} href={d.tracking?.url ?? d.links.status}>{d.tracking ? "Track your package" : "View order status"}</PillButton>
+        <PillButton accent={accent} href={d.tracking?.url ?? d.links.status}>{d.tracking ? copy.buttonTracked : copy.buttonUntracked}</PillButton>
       </Section>
-      <P muted>If something arrives damaged, reply to this email with a photo and we&apos;ll sort it out.</P>
+      <Paras muted text={copy.closing} />
     </EmailLayout>
   );
 }

@@ -11,6 +11,7 @@ const links = [
   { href: "/admin/pos", label: "Register" },
   { href: "/admin/scan", label: "Scan" },
   { href: "/admin/queues", label: "Printers" },
+  { href: "/admin/print-now", label: "Print now" },
   { href: "/admin/customers", label: "Customers" },
   { href: "/admin/shop", label: "Shop" },
   { href: "/admin/promote", label: "Promote" },
@@ -20,6 +21,7 @@ const links = [
   { href: "/admin/receipts", label: "Receipts" },
   { href: "/admin/price-tags", label: "Price tags" },
   { href: "/admin/display", label: "Display" },
+  { href: "/admin/emails", label: "Emails" },
   { href: "/admin/lamp", label: "Lamp" },
   { href: "/admin/settings", label: "Settings" },
 ];

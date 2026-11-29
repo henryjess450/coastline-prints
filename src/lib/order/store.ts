@@ -282,7 +282,7 @@ export const useOrder = create<OrderState>((set, get) => {
       patch(key, (i) => {
         const size = scaledSize(i);
         if (!size) return {};
-        const capable = cfg.printers.filter((p) => p.materials.includes(i.material));
+        const capable = cfg.printers.filter((p) => p.materials.includes(i.material) && !p.outOfService);
         let best = 0;
         for (const p of capable) best = Math.max(best, maxUniformScale(size, usableVolume(p, cfg.safetyMarginMm)));
         if (!best) return {};

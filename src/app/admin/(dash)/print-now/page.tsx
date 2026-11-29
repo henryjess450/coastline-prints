@@ -1,0 +1,68 @@
+import { onDemand, printers } from "@config/printers";
+import { PrintNowPanel, type JobRow } from "@/components/admin/printing/PrintNowPanel";
+import { requireAdmin } from "@/lib/admin/auth";
+import { getPlateRef } from "@/lib/bambu/camera";
+import { ACTIVE, type JobFilament } from "@/lib/bambu/jobs";
+import { bambuSettings } from "@/lib/bambu/printer";
+import { slicerReady } from "@/lib/bambu/slice";
+import { durationLabel } from "@/lib/bambu/window";
+import { getEffectiveConfig } from "@/lib/config/effective";
+import { db } from "@/lib/db";
+import { getPrinterService } from "@/lib/printers/service";
+
+export const metadata = { title: "Print now" };
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
+export const dynamic = "force-dynamic";
+
+/** Start prints on the A1 Mini, answer on-demand jobs, and switch machines in and out of service. */
+export default async function PrintNowPage() {
+  await requireAdmin();
+  const printerId = onDemand.printerId;
+  const [cfg, service, plate, jobs, waitingItems] = await Promise.all([
+    getEffectiveConfig(),
+    getPrinterService(),
+    getPlateRef(printerId),
+    db.machineJob.findMany({ where: { OR: [{ status: { in: ACTIVE } }, { updatedAt: { gte: daysAgo(3) } }] }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.orderItem.findMany({
+      where: { printerId, uploadId: { not: null }, order: { status: { in: ["PAID", "QUEUED"] }, archivedAt: null } },
+      include: { order: { select: { orderNumber: true } } },
+      orderBy: { order: { createdAt: "asc" } },
+      take: 20,
+    }),
+  ]);
+  const colourOf = (material: string, colorId: string) => cfg.materials.find((m) => m.id === material)?.colors.find((c) => c.id === colorId)?.hex ?? "#888888";
+  const items = await db.orderItem.findMany({ where: { id: { in: jobs.map((j) => j.orderItemId).filter((x): x is string => !!x) } } });
+  const jobbed = new Set((await db.machineJob.findMany({ where: { orderItemId: { in: waitingItems.map((i) => i.id) }, status: { notIn: ["CANCELLED", "FAILED"] } }, select: { orderItemId: true } })).map((j) => j.orderItemId));
+
+  const rows: JobRow[] = jobs.map((j) => {
+    const it = items.find((i) => i.id === j.orderItemId);
+    return {
+      id: j.id,
+      title: j.title,
+      source: j.source,
+      status: j.status,
+      error: j.error,
+      time: j.printSeconds ? durationLabel(j.printSeconds) : null,
+      grams: j.grams,
+      filaments: JSON.parse(j.filaments) as JobFilament[],
+      want: it ? { type: it.material, color: colourOf(it.material, it.colorId), name: `${it.colorName} ${it.material}` } : null,
+      startAfter: j.startAfter?.toISOString() ?? null,
+      at: (j.startedAt ?? j.createdAt).toISOString(),
+    };
+  });
+
+  return (
+    <PrintNowPanel
+      printerId={printerId}
+      printerName={printers.find((p) => p.id === printerId)?.name ?? printerId}
+      connected={!!bambuSettings(printerId)}
+      slicer={slicerReady()}
+      rules={{ mustEndBy: onDemand.mustEndBy, earliestStart: onDemand.earliestStart, auto: onDemand.autoPrepare }}
+      plate={plate ? { savedAt: plate.savedAt, area: plate.area, tolerance: plate.tolerance } : null}
+      fleet={printers.map((p) => ({ id: p.id, name: p.name, out: service[p.id] ?? null }))}
+      jobs={rows}
+      unprepared={waitingItems.filter((i) => !jobbed.has(i.id)).map((i) => ({ id: i.id, label: `${i.order.orderNumber} ${i.fileName}${i.quantity > 1 ? ` ×${i.quantity}` : ""}` }))}
+    />
+  );
+}

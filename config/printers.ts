@@ -21,6 +21,11 @@ export type PrinterConfig = {
   speedFactor: number;
   priority: number;
   maxColors: number;
+  /**
+   * Set from Admin > Printers (never here): while set, customers see it greyed
+   * out and nothing new is routed or sent to it.
+   */
+  outOfService?: { reason: string; backOn: string | null } | null;
 };
 
 export const printers: PrinterConfig[] = [
@@ -58,4 +63,27 @@ export const SAFETY_MARGIN_MM = 5;
 export const receiptQuietHours = {
   from: 22,
   until: 7,
+};
+
+/**
+ * On-demand printing (Admin > Print now). When a paid order lands on
+ * `printerId`, the site gets it ready (slices it if a slicer is set up, see
+ * PRINTING.md), emails you to ask "print this?" and which AMS filament to use,
+ * and only starts it once you say yes.
+ *
+ * - mustEndBy: a print may never still be running after this (shop time,
+ *   24-hour "HH:MM"). A job that can't finish by then today waits for
+ *   tomorrow's `earliestStart`; one too long to fit in a day isn't started.
+ * - earliestStart: don't start anything before this in the morning.
+ * - bufferMin: extra minutes added to the slicer's estimate (heating,
+ *   levelling, the estimate running short).
+ * - autoPrepare: get paid orders ready and ask you about them by itself.
+ *   Off means it only prints what you send it from Admin > Print now.
+ */
+export const onDemand = {
+  printerId: "a1-mini",
+  mustEndBy: "21:15",
+  earliestStart: "07:00",
+  bufferMin: 10,
+  autoPrepare: true,
 };

@@ -792,3 +792,42 @@ model StandHold {
 
   @@index([marketId, status])
 }
+
+/// A print for a networked printer (Admin > Print now): a sliced .gcode.3mf,
+/// from an order (prepared automatically) or uploaded by the owner.
+model MachineJob {
+  id          String    @id @default(cuid())
+  printerId   String
+  /// What it is, for lists and the printer screen: "CP-1234 dragon.stl".
+  title       String
+  /// "order" (prepared from a paid order) or "upload" (the owner's own file).
+  source      String
+  orderId     String?
+  orderItemId String?
+  /// PREPARING → ASK (waiting for your yes) → WAITING (yes, waiting for the window or the printer) →
+  /// STARTING → PRINTING → DONE; or NEEDS_FILE (couldn't slice), DECLINED, FAILED, CANCELLED.
+  status      String    @default("PREPARING")
+  /// The sliced file in storage, and the plate to print.
+  fileKey     String?
+  plate       Int       @default(1)
+  /// The slicer's estimate.
+  printSeconds Int?
+  grams       Float?
+  /// JSON SlicedPlate["filaments"]: what the file needs.
+  filaments   String    @default("[]")
+  /// JSON number[]: the AMS slot chosen for each of the file's filaments.
+  amsMapping  String?
+  /// Don't start before this (the morning, when it can't finish by tonight's cutoff).
+  startAfter  DateTime?
+  error       String?
+  /// The owner was emailed to ask.
+  askedAt     DateTime?
+  approvedAt  DateTime?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status])
+  @@index([orderItemId])
+}

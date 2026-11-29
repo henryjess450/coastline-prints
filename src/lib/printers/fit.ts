@@ -70,7 +70,7 @@ export function maxUniformScale(size: Vec3, usable: Vec3): number {
 
 export type PrinterAssignment =
   | { ok: true; printer: PrinterConfig; orientation: OrientationIndex; orientedSize: Vec3; autoOriented: boolean }
-  | { ok: false; reason: "material" | "too-large"; message: string; largest?: PrinterConfig; maxScale?: number };
+  | { ok: false; reason: "material" | "too-large" | "out-of-service"; message: string; largest?: PrinterConfig; maxScale?: number };
 
 /**
  * Routes a model to a printer. Only printers that list the material are
@@ -84,9 +84,15 @@ export function assignPrinter(
   marginMm: number,
   preferred: OrientationIndex = 0,
 ): PrinterAssignment {
-  const capable = fleet.filter((p) => p.materials.includes(material)).sort((a, b) => a.priority - b.priority);
-  if (capable.length === 0) {
+  const able = fleet.filter((p) => p.materials.includes(material)).sort((a, b) => a.priority - b.priority);
+  if (able.length === 0) {
     return { ok: false, reason: "material", message: `None of our printers can currently print ${material}.` };
+  }
+  // A machine switched off in Admin > Printers takes nothing new.
+  const capable = able.filter((p) => !p.outOfService);
+  if (capable.length === 0) {
+    const back = able.map((p) => p.outOfService?.backOn).filter(Boolean).sort()[0];
+    return { ok: false, reason: "out-of-service", message: `The printer that runs ${material} is out of service right now${back ? ` (back around ${back})` : ""}. Try another material, or check back soon.` };
   }
 
   for (const printer of capable) {
@@ -99,6 +105,17 @@ export function assignPrinter(
 
   const largest = capable.reduce((a, b) => (volumeOf(b.buildVolume) > volumeOf(a.buildVolume) ? b : a));
   const usable = usableVolume(largest, marginMm);
+  // It would fit a bigger machine that's out of service right now.
+  const resting = able.find((p) => p.outOfService && findFittingOrientation(size, usableVolume(p, marginMm), preferred) !== null);
+  if (resting) {
+    return {
+      ok: false,
+      reason: "out-of-service",
+      largest,
+      maxScale: maxUniformScale(size, usable),
+      message: `At this size it needs the ${resting.name}, which is out of service right now${resting.outOfService?.backOn ? ` (back around ${resting.outOfService.backOn})` : ""}. Shrink it to fit the ${largest.name} (${usable.x} × ${usable.y} × ${usable.z} mm usable), or check back soon.`,
+    };
+  }
   return {
     ok: false,
     reason: "too-large",

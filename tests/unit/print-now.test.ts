@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { strToU8, zipSync } from "fflate";
+import jpeg from "jpeg-js";
+import { printers } from "@config/printers";
+import { checkWindow, shopTime } from "@/lib/bambu/window";
+import { NotSlicedError, readSliced } from "@/lib/bambu/sliced";
+import { changedShare, DEFAULT_AREA, plateGrid } from "@/lib/bambu/camera";
+import { assignPrinter } from "@/lib/printers/fit";
+
+const rules = { printerId: "a1-mini", mustEndBy: "21:15", earliestStart: "07:00", bufferMin: 10, autoPrepare: true };
+const at = (date: string, hhmm: string) => shopTime(date, hhmm);
+
+describe("the 9:15 pm print window", () => {
+  it("knows shop time across daylight saving", () => {
+    expect(at("2026-12-03", "21:15").toISOString()).toBe("2026-12-04T05:15:00.000Z"); // PST
+    expect(at("2026-07-03", "21:15").toISOString()).toBe("2026-07-04T04:15:00.000Z"); // PDT
+  });
+
+  it("starts a print that ends before 9:15 pm", () => {
+    const r = checkWindow(3 * 3600, at("2026-12-03", "14:00"), rules);
+    expect(r.ok).toBe(true);
+  });
+
+  it("holds a print that would still be running at 9:15 pm until tomorrow morning", () => {
+    const r = checkWindow(2 * 3600, at("2026-12-03", "19:30"), rules);
+    expect(r.ok).toBe(false);
+    if (!r.ok && r.reason === "too-late") expect(r.startAt.toISOString()).toBe(at("2026-12-04", "07:00").toISOString());
+    else throw new Error("expected too-late");
+  });
+
+  it("counts the buffer: 7:00 pm + 2 h 10 min ends at 9:10 (ok), + 2 h 6 min plus buffer is not", () => {
+    expect(checkWindow(2 * 3600 - 10 * 60 + 5 * 60, at("2026-12-03", "19:00"), rules).ok).toBe(true);
+    expect(checkWindow(2 * 3600 + 6 * 60, at("2026-12-03", "19:00"), rules).ok).toBe(false);
+  });
+
+  it("waits for 7 am in the early morning", () => {
+    const r = checkWindow(3600, at("2026-12-03", "05:00"), rules);
+    expect(!r.ok && r.reason).toBe("too-early");
+  });
+
+  it("refuses a print longer than the whole day's window", () => {
+    const r = checkWindow(15 * 3600, at("2026-12-03", "07:00"), rules);
+    expect(!r.ok && r.reason).toBe("too-long");
+  });
+});
+
+describe("reading sliced files", () => {
+  it("reads the time, weight and filaments of plate 1", () => {
+    const info = `<?xml version="1.0"?><config><plate><metadata key="index" value="1"/><metadata key="prediction" value="4321"/><metadata key="weight" value="12.50"/><filament id="1" type="PLA" color="#1F5FA8" used_m="4" used_g="12.5"/></plate></config>`;
+    const file = zipSync({ "Metadata/slice_info.config": strToU8(info), "Metadata/plate_1.gcode": strToU8("G28\n") });
+    const { plates } = readSliced(file);
+    expect(plates).toEqual([{ index: 1, seconds: 4321, grams: 12.5, filaments: [{ id: 1, type: "PLA", color: "#1F5FA8", grams: 12.5 }] }]);
+  });
+
+  it("rejects a model that was never sliced", () => {
+    const file = zipSync({ "3D/3dmodel.model": strToU8("<model/>") });
+    expect(() => readSliced(file)).toThrow(NotSlicedError);
+    expect(() => readSliced(new Uint8Array([1, 2, 3]))).toThrow(NotSlicedError);
+  });
+});
+
+describe("out of service", () => {
+  const fleet = (out: string[]) => printers.map((p) => ({ ...p, outOfService: out.includes(p.id) ? { reason: "", backOn: null } : null }));
+  const small = { x: 50, y: 50, z: 50 };
+  const big = { x: 220, y: 220, z: 100 };
+
+  it("routes around a machine that's out of service", () => {
+    const r = assignPrinter(small, "PLA", fleet(["a1-mini"]), 5);
+    expect(r.ok && r.printer.id).toBe("centauri-carbon");
+  });
+
+  it("refuses when the only machine that fits is out", () => {
+    const r = assignPrinter(big, "PLA", fleet(["centauri-carbon"]), 5);
+    expect(!r.ok && r.reason).toBe("out-of-service");
+  });
+
+  it("refuses when every machine for the material is out", () => {
+    const r = assignPrinter(small, "PLA", fleet(["a1-mini", "centauri-carbon"]), 5);
+    expect(!r.ok && r.reason).toBe("out-of-service");
+  });
+});
+
+describe("clear plate check", () => {
+  const picture = (spot: boolean, brighter = 0) => {
+    const w = 160, h = 90;
+    const data = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const onPlate = spot && x > 70 && x < 95 && y > 55 && y < 80;
+        const v = (onPlate ? 230 : 60 + ((x * 3 + y) % 20)) + brighter;
+        data[i] = data[i + 1] = data[i + 2] = Math.min(255, v);
+        data[i + 3] = 255;
+      }
+    return jpeg.encode({ data, width: w, height: h }, 90).data;
+  };
+  const empty = plateGrid(picture(false), DEFAULT_AREA);
+
+  it("sees the same empty plate as clear, even when the room is brighter", () => {
+    expect(changedShare(plateGrid(picture(false), DEFAULT_AREA), empty)).toBeLessThan(0.01);
+    expect(changedShare(plateGrid(picture(false, 25), DEFAULT_AREA), empty)).toBeLessThan(0.01);
+  });
+
+  it("sees a print left on the plate", () => {
+    expect(changedShare(plateGrid(picture(true), DEFAULT_AREA), empty)).toBeGreaterThan(0.05);
+  });
+});

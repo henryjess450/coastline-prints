@@ -8,6 +8,8 @@ import { BroadcastEmail } from "@/emails/Broadcast";
 import { db } from "@/lib/db";
 import { appUrl } from "@/lib/email/data";
 import type { OutgoingEmail } from "@/lib/email/transport";
+import { emailCopy } from "@/lib/email/copy/server";
+import { accountInviteEmail, broadcastEmail } from "@/lib/email/copy/defs/customers";
 
 /**
  * Emails to customers that aren't about an order: news and coupon campaigns
@@ -55,13 +57,26 @@ export async function queueBroadcast(input: BroadcastInput) {
 export async function buildBroadcastEmail(broadcastId: string, customerId: string): Promise<OutgoingEmail | null> {
   const [b, c] = await Promise.all([db.broadcast.findUnique({ where: { id: broadcastId } }), db.customer.findUnique({ where: { id: customerId } })]);
   if (!b || !c || c.emailOptOut) return null;
-  const html = await render(<BroadcastEmail heading={b.heading} body={b.body} linkUrl={b.linkUrl ? broadcastLink(b.linkUrl, b.id) : b.linkUrl} linkLabel={b.linkLabel} code={b.code} unsubscribeUrl={unsubscribeUrl(c.id)} mailingAddress={legal.mailingAddress} />);
-  return { to: c.email, subject: b.subject, html, text: toPlainText(html) };
+  return renderBroadcastEmail({ ...b, linkUrl: b.linkUrl ? broadcastLink(b.linkUrl, b.id) : b.linkUrl }, c.email, unsubscribeUrl(c.id));
+}
+
+/** One copy of a broadcast, from plain data (also used by the Admin > Emails preview). */
+export async function renderBroadcastEmail(b: BroadcastInput, to: string, unsubscribe: string): Promise<OutgoingEmail> {
+  const copy = await emailCopy(broadcastEmail, { subject: b.subject });
+  const html = await render(<BroadcastEmail heading={b.heading} body={b.body} linkUrl={b.linkUrl} linkLabel={b.linkLabel} code={b.code} unsubscribeUrl={unsubscribe} mailingAddress={legal.mailingAddress} copy={copy} />);
+  return { to, subject: copy.subject.trim() || b.subject, html, text: toPlainText(html) };
 }
 
 export async function buildInviteEmail(customerId: string, note?: string | null): Promise<OutgoingEmail | null> {
   const c = await db.customer.findUnique({ where: { id: customerId } });
   if (!c) return null;
-  const html = await render(<AccountInvite name={c.name} signInUrl={`${appUrl()}/account`} note={note} />);
-  return { to: c.email, subject: "Your Coastline Prints account is ready", html, text: toPlainText(html) };
+  return renderInviteEmail(c.email, c.name, note);
+}
+
+/** The invite itself, from plain data (also used by the Admin > Emails preview). */
+export async function renderInviteEmail(to: string, name: string | null, note?: string | null): Promise<OutgoingEmail> {
+  const signInUrl = `${appUrl()}/account`;
+  const copy = await emailCopy(accountInviteEmail, { firstName: name?.split(/\s+/)[0] ?? "", signInLink: signInUrl.replace(/^https?:\/\//, "") });
+  const html = await render(<AccountInvite name={name} signInUrl={signInUrl} note={note} copy={copy} />);
+  return { to, subject: copy.subject, html, text: toPlainText(html) };
 }

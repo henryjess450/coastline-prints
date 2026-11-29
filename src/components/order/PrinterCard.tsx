@@ -45,6 +45,7 @@ export function PrinterCard({ quote }: { quote: ItemQuote | null }) {
           </div>
         </motion.div>
       </AnimatePresence>
+      <Fleet active={printer?.id ?? null} />
       {quote?.ok && (
         <dl className="grid grid-cols-3 border-t border-line text-center">
           <Stat label="Filament" value={<AnimatedNumber value={quote.gramsEach} format={grams} live={false} />} sub="each" />
@@ -65,6 +66,29 @@ export function PrinterCard({ quote }: { quote: ItemQuote | null }) {
         </motion.p>
       )}
     </Card>
+  );
+}
+
+/** Every machine, with any that are out of service greyed out. */
+function Fleet({ active }: { active: string | null }) {
+  const cfg = useConfig();
+  if (!cfg.printers.some((p) => p.outOfService)) return null;
+  return (
+    <ul className="flex flex-wrap gap-1.5 border-t border-line px-4 py-3">
+      {cfg.printers.map((p) => (
+        <li
+          key={p.id}
+          title={p.outOfService ? `Out of service${p.outOfService.backOn ? `, back around ${p.outOfService.backOn}` : ""}` : undefined}
+          className={cn(
+            "rounded-full border px-2.5 py-1 text-xs",
+            p.outOfService ? "border-line bg-elev text-faint line-through decoration-faint/60 opacity-60" : p.id === active ? "border-accent-line bg-accent-soft text-accent-text" : "border-line text-muted",
+          )}
+        >
+          {p.shortName}
+          {p.outOfService && <span className="ml-1 no-underline">· out of service</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 

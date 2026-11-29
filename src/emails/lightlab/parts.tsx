@@ -166,3 +166,20 @@ export function Steps({ steps }: { steps: string[] }) {
     </>
   );
 }
+
+/** Owner-editable text (Admin > Emails): one Para per paragraph (blank line between them). */
+export function Paras({ text, muted }: { text: string; muted?: boolean }) {
+  return (
+    <>
+      {text
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p, i) => (
+          <Para key={i} muted={muted}>
+            {p}
+          </Para>
+        ))}
+    </>
+  );
+}

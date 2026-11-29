@@ -122,3 +122,25 @@ export function AddressBox({ address, when, whenLabel = "Pickup time", accent = 
     </Section>
   );
 }
+
+/** Owner-editable text (Admin > Emails): one <P> per paragraph (blank line between them). */
+export function Paras({ text, muted }: { text: string; muted?: boolean }) {
+  return (
+    <>
+      {text
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p, i) => (
+          <P key={i} muted={muted}>
+            {p.split("\n").map((line, j) => (
+              <span key={j}>
+                {j > 0 && <br />}
+                {line}
+              </span>
+            ))}
+          </P>
+        ))}
+    </>
+  );
+}

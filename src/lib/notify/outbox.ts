@@ -31,7 +31,7 @@ export function backoffMs(attempts: number) {
   return BACKOFF_MIN[Math.min(attempts - 1, BACKOFF_MIN.length - 1)] * 60_000;
 }
 
-type Payload = { orderId: string; productId?: string; variantId?: string; left?: number; requestId?: string; checkoutId?: string; giftId?: string; codeId?: string; customerId?: string; broadcastId?: string; note?: string | null; test?: boolean; signIn?: boolean; slip?: string; marketId?: string | null; commissionId?: string; holdId?: string };
+type Payload = { orderId: string; productId?: string; variantId?: string; left?: number; requestId?: string; checkoutId?: string; giftId?: string; codeId?: string; customerId?: string; broadcastId?: string; note?: string | null; test?: boolean; signIn?: boolean; slip?: string; marketId?: string | null; commissionId?: string; holdId?: string; jobId?: string };
 
 let running: Promise<ProcessResult> | null = null;
 export type ProcessResult = { sent: number; failed: number; retrying: number };
@@ -167,6 +167,13 @@ async function deliver(kind: string, template: string, payload: Payload, jobId: 
     const { buildCommissionEmail, COMMISSION_EMAILS } = await import("@/lib/commissions/emails");
     if (!(COMMISSION_EMAILS as readonly string[]).includes(template)) throw new UnknownJobError(`Unknown commission email ${template}`);
     const email = await buildCommissionEmail(template as (typeof COMMISSION_EMAILS)[number], payload.commissionId ?? "");
+    if (email) await (mailer ?? getMailer()).send(email, jobId);
+    return;
+  }
+  if (kind === "email" && (template === "print-approval" || template === "plate-blocked")) {
+    // "Print this?" / "clear the plate" to the owner. Skipped once it no longer applies.
+    const { buildApprovalEmail, buildPlateBlockedEmail } = await import("@/lib/bambu/approval-email");
+    const email = template === "print-approval" ? await buildApprovalEmail(payload.jobId ?? "") : await buildPlateBlockedEmail(payload.jobId ?? "");
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }

@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 import type { OutgoingEmail } from "@/lib/email/transport";
 import { isLightLabOrder } from "@/lib/shop/brand";
 import { ReviewRequest } from "@/emails/ReviewRequest";
+import { emailCopy } from "@/lib/email/copy/server";
+import { reviewRequestEmail } from "@/lib/email/copy/defs/customers";
 
 /**
  * Queues the review email to go out a day after an order is picked up or
@@ -41,14 +43,12 @@ export async function buildReviewEmail(orderId: string): Promise<OutgoingEmail |
   const account = await db.customer.findUnique({ where: { email: order.customerEmail.toLowerCase() }, select: { emailOptOut: true } });
   if (account?.emailOptOut) return null;
 
-  const html = await render(
-    <ReviewRequest
-      firstName={order.customerName.trim().split(/\s+/)[0] || "there"}
-      orderNumber={order.orderNumber}
-      shipped={order.fulfillment === "SHIP"}
-      reviewUrl={reviews.googleUrl}
-      problemDays={legal.problemReportDays}
-    />,
-  );
-  return { to: order.customerEmail, replyTo: privateSite.ownerEmail, subject: "How did your print turn out?", html, text: toPlainText(html) };
+  return renderReviewEmail({ to: order.customerEmail, customerName: order.customerName, orderNumber: order.orderNumber, shipped: order.fulfillment === "SHIP" }, reviews.googleUrl);
+}
+
+/** The email itself, from plain data (also used by the Admin > Emails preview). */
+export async function renderReviewEmail(o: { to: string; customerName: string; orderNumber: string; shipped: boolean }, reviewUrl: string): Promise<OutgoingEmail> {
+  const copy = await emailCopy(reviewRequestEmail, { firstName: o.customerName.trim().split(/\s+/)[0] || "there", orderNumber: o.orderNumber, problemDays: legal.problemReportDays });
+  const html = await render(<ReviewRequest shipped={o.shipped} reviewUrl={reviewUrl} copy={copy} />);
+  return { to: o.to, replyTo: privateSite.ownerEmail, subject: copy.subject, html, text: toPlainText(html) };
 }

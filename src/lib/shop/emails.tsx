@@ -4,7 +4,9 @@ import { render, toPlainText } from "@react-email/render";
 import { lightlab } from "@config/lightlab";
 import { shopConfig } from "@config/shops";
 import { privateSite } from "@config/private.server";
-import { accentFor, EmailLayout, H1, P, PillButton } from "@/emails/components/Layout";
+import { accentFor, EmailLayout, H1, P, Paras, PillButton } from "@/emails/components/Layout";
+import { emailCopy } from "@/lib/email/copy/server";
+import { backInStockEmail, stockAlertEmail } from "@/lib/email/copy/defs/lightlab";
 import { db } from "@/lib/db";
 import { appUrl } from "@/lib/email/data";
 import type { OutgoingEmail } from "@/lib/email/transport";
@@ -14,36 +16,47 @@ import { inStock, notDropped, unitPrice, variantOf } from "./types";
 
 const accent = accentFor(true);
 
+/** What the stock alert shows, loaded from the product (or made up for the Admin > Emails preview). */
+export type StockAlertData = { label: string; left: number; waiting: number; lightlab: boolean; adminUrl: string };
+
 /** To the owner: a product (or option) is running low or just sold out. Null if it's gone. */
 export async function buildStockAlertEmail(payload: { productId?: string; variantId?: string; left?: number }): Promise<OutgoingEmail | null> {
   const row = await db.shopProduct.findUnique({ where: { id: payload.productId ?? "" } });
   if (!row) return null;
   const p = toProductDto(row);
   const option = variantOf(p, payload.variantId || null);
-  const label = option ? `${p.name} (${option.name})` : p.name;
   const left = payload.left ?? 0;
   const waiting = left === 0 ? await db.restockRequest.count({ where: { productId: p.id, notifiedAt: null } }) : 0;
-  const subject = left === 0 ? `${label} just sold out` : `${label}: only ${left} left`;
   const shop = shopConfig(p.shop);
-  const ll = shop.id === "lightlab";
+  return renderStockAlertEmail({
+    label: option ? `${p.name} (${option.name})` : p.name,
+    left,
+    waiting,
+    lightlab: shop.id === "lightlab",
+    adminUrl: `${appUrl()}${shop.admin}/products/${p.id}`,
+  });
+}
+
+export async function renderStockAlertEmail(d: StockAlertData): Promise<OutgoingEmail> {
+  const copy = await emailCopy(stockAlertEmail, { product: d.label, left: d.left, waiting: d.waiting, shop: d.lightlab ? "LightLab" : "Shop" });
+  const subject = d.left === 0 ? copy.subject : copy.subjectLow;
   const html = await render(
-    <EmailLayout brand={ll ? "lightlab" : "coastline"} preview={subject} footerNote={`${ll ? "LightLab" : "Shop"} stock alert. Not sent to customers.`}>
+    <EmailLayout brand={d.lightlab ? "lightlab" : "coastline"} preview={subject} footerNote={copy.footer}>
       <H1>{subject}</H1>
-      <P muted>
-        {left === 0
-          ? "It's showing as sold out on the shop now. When you restock, people who asked to be told get an email straight away."
-          : `It's still on sale. You get another email if it sells out.`}
-      </P>
-      {waiting > 0 && <P>{waiting === 1 ? "1 person is" : `${waiting} people are`} already waiting to hear when it&apos;s back.</P>}
+      <Paras muted text={d.left === 0 ? copy.soldOut : copy.low} />
+      {d.waiting > 0 && <P>{d.waiting === 1 ? copy.waitingOne : copy.waitingMany}</P>}
       <Section style={{ margin: "18px 0 4px" }}>
-        <PillButton accent={ll ? accent : undefined} href={`${appUrl()}${shop.admin}/products/${p.id}`}>
-          Update stock
+        <PillButton accent={d.lightlab ? accent : undefined} href={d.adminUrl}>
+          {copy.button}
         </PillButton>
       </Section>
     </EmailLayout>,
   );
   return { to: privateSite.ownerEmail, subject, html, text: toPlainText(html) };
 }
+
+/** What the back-in-stock email shows. */
+export type RestockData = { email: string; label: string; name: string; price: string; image: string | null; url: string; dropped: boolean; editionSize: number | null };
 
 /** To a shopper who asked: the product they wanted is back. Null if it isn't any more (skipped, not failed). */
 export async function buildRestockEmail(payload: { requestId?: string }): Promise<OutgoingEmail | null> {
@@ -54,24 +67,35 @@ export async function buildRestockEmail(payload: { requestId?: string }): Promis
   if (variantId && !variantOf(p, variantId)) return null;
   if (inStock(p, variantId) === 0 || notDropped(p)) return null;
   const option = variantOf(p, variantId);
-  const label = option ? `${p.name} (${option.name})` : p.name;
-  const url = `${appUrl()}/lightlab/${p.slug}`;
-  // A drop: it's new, not back. Limited runs say how many there are.
-  const dropped = !!p.dropAt;
-  const run = p.editionSize != null ? ` Only ${p.editionSize} will ever be made, each one numbered.` : "";
-  const subject = dropped ? `${label} just dropped at LightLab` : `${label} is back at LightLab`;
+  return renderRestockEmail({
+    email: req.email,
+    label: option ? `${p.name} (${option.name})` : p.name,
+    name: p.name,
+    price: money(unitPrice(p, variantId)),
+    image: p.images[0] ? `${appUrl()}${p.images[0]}` : null,
+    url: `${appUrl()}/lightlab/${p.slug}`,
+    // A drop: it's new, not back. Limited runs say how many there are.
+    dropped: !!p.dropAt,
+    editionSize: p.editionSize ?? null,
+  });
+}
+
+export async function renderRestockEmail(d: RestockData): Promise<OutgoingEmail> {
+  const copy = await emailCopy(backInStockEmail, { product: d.label, price: d.price, editionSize: d.editionSize, lightlab: lightlab.name });
+  const subject = d.dropped ? copy.subjectDrop : copy.subject;
+  const body = d.dropped ? `${copy.bodyDrop}${d.editionSize != null ? ` ${copy.limitedRun}` : ""}` : copy.body;
   const html = await render(
-    <EmailLayout brand="lightlab" preview={`${dropped ? `${label} is out now.` : `${label} is back in stock.`} ${money(unitPrice(p, variantId))}`} footerNote={`You asked ${lightlab.name} to tell you when this was ${dropped ? "out" : "back"}. This is the only email you'll get about it.`}>
-      <H1>{dropped ? `It's out: ${label}` : `It's back: ${label}`}</H1>
-      <P muted>{dropped ? `You asked us to let you know when it dropped, so here it is: it's on sale now.${run}` : "You asked us to let you know, so here it is: it's in stock now."}</P>
-      {p.images[0] && <Img src={`${appUrl()}${p.images[0]}`} alt={p.name} width={260} style={{ display: "block", width: 260, height: "auto", borderRadius: 16, margin: "10px 0 14px" }} />}
-      <Text style={{ margin: "0 0 18px", fontSize: 18, fontWeight: 700, color: accent.brand }}>{money(unitPrice(p, variantId))}</Text>
-      <PillButton accent={accent} href={url}>
-        Get yours
+    <EmailLayout brand="lightlab" preview={d.dropped ? copy.previewDrop : copy.preview} footerNote={d.dropped ? copy.footerDrop : copy.footer}>
+      <H1>{d.dropped ? copy.headingDrop : copy.heading}</H1>
+      <Paras muted text={body} />
+      {d.image && <Img src={d.image} alt={d.name} width={260} style={{ display: "block", width: 260, height: "auto", borderRadius: 16, margin: "10px 0 14px" }} />}
+      <Text style={{ margin: "0 0 18px", fontSize: 18, fontWeight: 700, color: accent.brand }}>{d.price}</Text>
+      <PillButton accent={accent} href={d.url}>
+        {copy.button}
       </PillButton>
     </EmailLayout>,
   );
-  return { to: req.email, replyTo: privateSite.ownerEmail, subject, html, text: toPlainText(html) };
+  return { to: d.email, replyTo: privateSite.ownerEmail, subject, html, text: toPlainText(html) };
 }
 
 /**
