@@ -8,6 +8,7 @@ vi.mock("@/lib/bambu/printer", () => ({
   printerLive: async () => ({ configured: true, online: true, state: fake.idle ? "IDLE" : "RUNNING", percent: 0, remainingMin: 0, job: "", slots: [], loaded: null, error: null, updatedAt: Date.now() }),
   isIdle: (l: { state: string }) => l.state === "IDLE",
   uploadToPrinter: async () => {},
+  removeFromPrinter: async () => 0,
   startOnPrinter: async (_id: string, opts: unknown) => void fake.started.push(opts),
 }));
 vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));

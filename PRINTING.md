@@ -64,26 +64,47 @@ if you toggle LAN mode).
 If prints upload but don't start, add `BAMBU_FILE_URL_STYLE="ftp"` to .env (some
 firmware wants the other file address).
 
-## Auto-slicing (optional)
+## Auto-slicing
 
-Without it, order prints arrive as **Needs a sliced file**: slice them in Bambu
-Studio and drop the `.gcode.3mf` on that print. With it, the site slices them
-for you using OrcaSlicer's command line.
+The Docker image includes OrcaSlicer 2.5.2 (the link is in docker-compose.yml),
+so order prints are sliced by the site and arrive in Print now ready to say yes
+to. It uses the A1 Mini presets in `slicer/presets` (0.4 nozzle; draft,
+standard and fine; Bambu PLA Basic and PETG HF), made from Orca's own Bambu
+profiles by `scripts/slicer/presets.mjs` (instructions at its top).
 
-1. In OrcaSlicer on your computer, set up the A1 Mini printer, a process preset
-   and a filament preset the way you like them, then export each as JSON
-   (the files in OrcaSlicer's `user` presets folder). Put them in a folder
-   named `slicer` next to docker-compose.yml:
-   - `machine.json`
-   - `process.json`, or one per quality: `process-standard.json`, `process-draft.json`, ...
-   - `filament-PLA.json`, `filament-PETG.json` (or one `filament.json`)
-2. OrcaSlicer must be inside the Docker image. Build with:
-   `docker compose build --build-arg ORCA_APPIMAGE_URL=<OrcaSlicer Linux AppImage link from its GitHub releases>`
-3. Mount the presets and point the site at them (docker-compose.yml, under `app`):
-   `volumes: - ./slicer:/app/slicer:ro` and in .env
-   `SLICER_PATH="/opt/orca/AppRun"`, `SLICER_PROFILES="/app/slicer"`.
+- To use your own presets instead: export them from OrcaSlicer as JSON, put
+  them in a folder named `slicer` next to docker-compose.yml (`machine.json`,
+  `process-standard.json`..., `filament-PLA.json`...), mount it
+  (`- ./slicer:/app/slicer:ro`) and set `SLICER_PROFILES="/app/slicer"` in .env.
+- To leave Orca out of the image: `ORCA_APPIMAGE_URL=` (empty) in .env.
+- Multicolour (painted 3MF) orders always need slicing by hand.
+- If a print shows "The slicer stopped: ...", that message is OrcaSlicer's own.
 
-Multicolour (painted 3MF) orders always need slicing by hand.
+## LightLab lamps that print themselves
 
-The slicer command line hasn't been tried on the PC yet. If a print shows
-"The slicer stopped: ...", that message is OrcaSlicer's own.
+Add the lamp's sliced file (`.gcode.3mf`, exported from Bambu Studio or Orca
+for the A1 Mini) to the product's files in the admin. When someone buys a
+made-to-order lamp (no stock count), the site sends that file to the printer
+by itself, one print per lamp, as long as the customer's colour (the option's
+swatch) is loaded in the AMS. It still waits for an empty plate and the time
+window. If the colour isn't loaded you get the usual "print this?" email.
+With one file per colour, put the colour's name in each file name
+(`wave-lamp-yellow.gcode.3mf`).
+
+## Start 3D print
+
+Each order's page has **Start 3D print**: it sends that order's prints through
+the same steps as a brand-new order (for orders from before on-demand printing,
+or ones you want to redo). Prints it already has are left alone.
+
+## On the printer
+
+- The printer's screen shows a badge instead of the plate picture: the
+  Coastline (or LightLab) logo, the customer's first name and last initial, and
+  the order number. The print is named "CP-1234-ABCD · Sam R.".
+- Each print file is deleted from the printer once the print ends, and once an
+  hour anything the site left behind is cleared (only the site's own `cp-...`
+  files, never yours).
+- Customers get one "on the print bed" email when their order starts (skipped
+  for orders under 45 minutes) and one "printed" email when every print in it is
+  done (held until 8 am overnight). Edit the wording in Admin > Emails.

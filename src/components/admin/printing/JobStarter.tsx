@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 
@@ -130,10 +130,34 @@ export function JobStarter({
   );
 }
 
-/** The printer's camera picture, or a note when it can't be reached. */
-export function CameraImage({ src, className }: { src: string; className?: string }) {
+/**
+ * The printer's camera picture, or a note when it can't be reached.
+ * Fetches a new frame every 5 seconds (while the tab is visible) and only swaps it in once it has loaded, so it doesn't flash.
+ */
+export function CameraImage({ src, className, everyMs = 5_000 }: { src: string; className?: string; everyMs?: number }) {
+  // The latest frame that finished loading, and which camera it came from.
+  const [frame, setFrame] = useState({ src, url: src });
+  const shown = frame.src === src ? frame.url : src;
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let stop = false;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      const next = `${src}${src.includes("?") ? "&" : "?"}t=${Date.now()}`;
+      const img = new Image();
+      img.onload = () => {
+        if (stop) return;
+        setFrame({ src, url: next });
+        setFailed(false);
+      };
+      img.src = next;
+    }, everyMs);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [src, everyMs]);
   if (failed) return <div className={cn(className, "flex items-center justify-center p-4 text-center text-sm text-muted")}>Can&apos;t reach the camera right now.</div>;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="The printer's camera" onError={() => setFailed(true)} className={className} />;
+  return <img src={shown} alt="The printer's camera" onError={() => setFailed(true)} className={className} />;
 }

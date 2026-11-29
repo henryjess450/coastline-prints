@@ -47,8 +47,10 @@ export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Arr
     const copies = Array.from({ length: Math.max(1, item.quantity) }, () => input);
     await run(
       process.env.SLICER_PATH!,
-      ["--arrange", "1", "--orient", "0", "--slice", "1", "--load-settings", `${machine};${process_}`, "--load-filaments", filament, "--outputdir", work, "--export-3mf", out, ...copies],
-      { timeout: 10 * 60_000, maxBuffer: 20 * 1024 * 1024 },
+      // --export-3mf is a name inside --outputdir. Orca writes logs and settings to the working
+      // folder and HOME, so both point at the scratch folder (the app's own folders are read-only).
+      ["--arrange", "1", "--orient", "0", "--slice", "1", "--load-settings", `${machine};${process_}`, "--load-filaments", filament, "--outputdir", work, "--export-3mf", path.basename(out), ...copies],
+      { timeout: 10 * 60_000, maxBuffer: 20 * 1024 * 1024, cwd: work, env: { ...process.env, HOME: work, XDG_RUNTIME_DIR: work } },
     ).catch((err: Error & { stderr?: string }) => {
       throw new Error(`The slicer stopped: ${(err.stderr || err.message).trim().split("\n").slice(-3).join(" ")}`.slice(0, 500));
     });

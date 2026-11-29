@@ -153,6 +153,37 @@ export async function printerLive(printerId: string, waitMs = 2500): Promise<Pri
 export const isIdle = (live: PrinterLive) => live.online && ["IDLE", "FINISH", "FAILED", ""].includes(live.state);
 
 /** Copies a sliced file onto the printer's SD card. */
+/** Files the site sends are named cp-<job id>.gcode.3mf, so cleanup never touches anything else on the printer. */
+export const SITE_FILE = /^cp-[a-z0-9]+\.gcode\.3mf$/i;
+
+/**
+ * Deletes the site's print files from the printer's storage once they're done with.
+ * `keep` are files still needed (a print that's running or about to start).
+ * Missing files are fine. Returns how many were removed.
+ */
+export async function removeFromPrinter(printerId: string, opts: { names?: string[]; sweep?: boolean; keep?: string[] } = {}) {
+  const s = bambuSettings(printerId);
+  if (!s) return 0;
+  const ftp = new FtpClient(30_000);
+  try {
+    await ftp.access({ host: s.host, port: 990, user: "bblp", password: s.code, secure: "implicit", secureOptions: { rejectUnauthorized: false } });
+    const listed = opts.sweep ? (await ftp.list("/")).map((f) => f.name) : [];
+    const targets = [...new Set([...(opts.names ?? []), ...listed])].filter((n) => SITE_FILE.test(n) && !opts.keep?.includes(n));
+    let removed = 0;
+    for (const name of targets) {
+      try {
+        await ftp.remove(`/${name}`);
+        removed++;
+      } catch {
+        /* already gone */
+      }
+    }
+    return removed;
+  } finally {
+    ftp.close();
+  }
+}
+
 export async function uploadToPrinter(printerId: string, name: string, bytes: Uint8Array) {
   const s = bambuSettings(printerId);
   if (!s) throw new Error("This printer isn't connected yet (see PRINTING.md).");

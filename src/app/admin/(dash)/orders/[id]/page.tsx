@@ -15,6 +15,8 @@ import { StatusBadge } from "@/components/admin/StatusBadge";
 import { NextStepButton } from "@/components/admin/NextStepButton";
 import { OrderHousekeeping } from "@/components/admin/OrderHousekeeping";
 import { StatusControl } from "@/components/admin/StatusControl";
+import { PickupEditor } from "@/components/admin/PickupEditor";
+import { StartPrintButton } from "@/components/admin/StartPrintButton";
 import { nextStep } from "@/lib/orders/next-step";
 import { Card } from "@/components/ui/Card";
 import { requireAdmin } from "@/lib/admin/auth";
@@ -38,6 +40,9 @@ const jobLabel: Record<string, string> = {
   "ready-for-pickup": "Ready-for-pickup email",
   shipped: "Shipped email",
   "status-update": "Status update email",
+  "on-print-bed": "On-the-print-bed email",
+  printed: "Printed email",
+  "pickup-changed": "New pickup time email",
   "discord-new-order": "Discord message",
   "order-receipt": "Printed receipt",
 };
@@ -109,6 +114,11 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
           </div>
         ) : (
           <p className="font-display text-xl font-bold">All done. This order has been collected.</p>
+        )}
+        {["PAID", "QUEUED", "PRINTING", "POST_PROCESSING"].includes(order.status) && (
+          <div className="mt-4 sm:w-72">
+            <StartPrintButton orderId={order.id} />
+          </div>
         )}
         <details className="group mt-5 border-t border-line pt-4">
           <summary className="cursor-pointer list-none text-sm text-muted hover:text-fg">
@@ -185,6 +195,7 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
                 <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-faint">Pickup</h3>
                 <p className="font-medium">{formatPickup(order.pickupDate, order.pickupTime, pickup) ?? "Not booked"}</p>
                 {pickupMarket && <p className="text-sm font-semibold text-accent-text">At the {pickupMarket.name} stand (bring it to the market)</p>}
+                {order.status !== "PICKED_UP" && <PickupEditor key={`${order.pickupDate}-${order.pickupTime}`} orderId={order.id} date={order.pickupDate} time={order.pickupTime} cfg={pickup} />}
               </>
             )}
             {order.notes && (

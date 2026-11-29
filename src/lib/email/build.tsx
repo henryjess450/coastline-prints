@@ -15,15 +15,15 @@ import { money } from "@/lib/format";
 import { statusInfo } from "@/lib/orders/status";
 import type { OrderEmailData } from "./data";
 import { emailCopy } from "./copy/server";
-import { readyForPickupEmail, shippedEmail, statusUpdateEmail } from "./copy/defs/orders";
+import { onPrintBedEmail, pickupChangedEmail, printedEmail, readyForPickupEmail, shippedEmail, statusUpdateEmail } from "./copy/defs/orders";
 import { customerReceiptEmail, lightlabOrderConfirmedEmail, lightlabStandReceiptEmail, ownerNewOrderEmail } from "./copy/defs/orders-more";
 import type { EmailAttachment, OutgoingEmail } from "./transport";
 
-export const EMAIL_TEMPLATES = ["customer-receipt", "owner-new-order", "ready-for-pickup", "shipped", "status-update"] as const;
+export const EMAIL_TEMPLATES = ["customer-receipt", "owner-new-order", "ready-for-pickup", "shipped", "status-update", "on-print-bed", "printed", "pickup-changed"] as const;
 export type EmailTemplate = (typeof EMAIL_TEMPLATES)[number];
 
 /** Renders one of the order emails to HTML + plain text, with recipient and subject. */
-export async function buildEmail(template: EmailTemplate, d: OrderEmailData, opts: { note?: string | null; signInUrl?: string } = {}): Promise<OutgoingEmail> {
+export async function buildEmail(template: EmailTemplate, d: OrderEmailData, opts: { note?: string | null; signInUrl?: string; hours?: string } = {}): Promise<OutgoingEmail> {
   let to = d.customerEmail;
   let replyTo: string | undefined = privateSite.ownerEmail;
   let subject: string;
@@ -78,6 +78,22 @@ export async function buildEmail(template: EmailTemplate, d: OrderEmailData, opt
       {
         const s = statusInfo(d.status, d.fulfillment);
         const copy = await emailCopy(statusUpdateEmail, { ...vars, status: s.label, statusMessage: s.customer });
+        subject = copy.subject;
+        node = <StatusUpdate d={d} note={opts.note} copy={copy} />;
+      }
+      break;
+    // Sent by the connected printer (src/lib/bambu/notify.ts): same simple layout as a status update.
+    case "on-print-bed":
+    case "printed":
+      {
+        const copy = template === "printed" ? await emailCopy(printedEmail, vars) : await emailCopy(onPrintBedEmail, { ...vars, hours: opts.hours ?? "a few hours" });
+        subject = copy.subject;
+        node = <StatusUpdate d={d} copy={copy} />;
+      }
+      break;
+    case "pickup-changed":
+      {
+        const copy = await emailCopy(pickupChangedEmail, { ...vars, pickup: d.pickupWhen ?? "a time we'll arrange with you" });
         subject = copy.subject;
         node = <StatusUpdate d={d} note={opts.note} copy={copy} />;
       }

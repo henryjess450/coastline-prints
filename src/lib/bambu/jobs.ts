@@ -7,7 +7,11 @@ import { appUrl } from "@/lib/email/data";
 import { isOutOfService } from "@/lib/printers/service";
 import { getStorage } from "@/lib/storage";
 import { checkPlate } from "./camera";
-import { isIdle, printerLive, startOnPrinter, uploadToPrinter } from "./printer";
+import { notifyPrintFinished, notifyPrintStarted } from "./notify";
+import { brandPrintFile, screenTitle } from "./screen";
+import { isLightLabOrder } from "@/lib/shop/brand";
+import { madeToOrder, matchSpools, pickPrintFile, SHOP_PRINTER_ID } from "./shop-print";
+import { isIdle, printerLive, removeFromPrinter, startOnPrinter, uploadToPrinter } from "./printer";
 import { readSliced, type SlicedPlate } from "./sliced";
 import { sliceItem, SlicerNotSetUp } from "./slice";
 import { checkWindow } from "./window";
@@ -63,6 +67,27 @@ export async function replaceJobFile(jobId: string, bytes: Uint8Array) {
   return db.machineJob.update({ where: { id: jobId }, data: { ...(await attachFile(jobId, bytes)), status: job.source === "upload" ? "READY" : "ASK", error: null } });
 }
 
+/** Orders "Start 3D print" works on: anything not finished yet. */
+const ACTIVE_ORDER = ["PAID", "QUEUED", "PRINTING", "POST_PROCESSING"];
+
+/**
+ * "Start 3D print" on an order's page: its prints go through exactly what a new
+ * order does (slice and ask you, or start by itself for LightLab), even for
+ * older orders. Prints it already has are left alone.
+ */
+export async function startOrderPrint(orderId: string): Promise<ApproveResult> {
+  if (await isOutOfService(onDemand.printerId)) return { ok: false, error: `The ${printerName(onDemand.printerId)} is out of service.` };
+  const made = (await prepareOrderJobs({ orderId })) + (await prepareShopJobs({ orderId }));
+  const jobs = await db.machineJob.findMany({ where: { orderId, status: { in: ACTIVE } }, select: { status: true } });
+  if (!made) {
+    if (jobs.length) return { ok: false, error: "This order is already with the printer. See Print now." };
+    return { ok: false, error: `Nothing in this order can go to the ${printerName(onDemand.printerId)}: no custom prints on it, and no made-to-order products with a .gcode.3mf.` };
+  }
+  const n = (st: string) => jobs.filter((j) => j.status === st).length;
+  const parts = [n("PRINTING") && `${n("PRINTING")} printing`, n("WAITING") && `${n("WAITING")} waiting for the printer`, n("ASK") && `${n("ASK")} waiting for your yes (check your email)`, n("NEEDS_FILE") && `${n("NEEDS_FILE")} needing a sliced file`].filter(Boolean);
+  return { ok: true, message: `Sent to the ${printerName(onDemand.printerId)}: ${parts.join(", ") || "getting ready"}.` };
+}
+
 /** When on-demand began: older paid orders are never picked up by surprise. */
 async function onDemandSince(): Promise<Date> {
   const row = await db.setting.findUnique({ where: { key: "on-demand-since" } });
@@ -73,12 +98,13 @@ async function onDemandSince(): Promise<Date> {
 }
 
 /** Paid orders on the on-demand printer that don't have a job yet: slice them and ask. */
-export async function prepareOrderJobs(opts: { orderItemId?: string } = {}) {
+export async function prepareOrderJobs(opts: { orderItemId?: string; orderId?: string } = {}) {
   const printerId = onDemand.printerId;
   if (await isOutOfService(printerId)) return 0;
-  const since = opts.orderItemId ? new Date(0) : await onDemandSince();
+  const picked = !!(opts.orderItemId || opts.orderId);
+  const since = picked ? new Date(0) : await onDemandSince();
   const items = await db.orderItem.findMany({
-    where: { ...(opts.orderItemId ? { id: opts.orderItemId } : {}), printerId, uploadId: { not: null }, order: { status: { in: ["PAID", "QUEUED"] }, archivedAt: null, createdAt: { gte: since } } },
+    where: { ...(opts.orderItemId ? { id: opts.orderItemId } : {}), ...(opts.orderId ? { orderId: opts.orderId } : {}), printerId, uploadId: { not: null }, order: { status: { in: picked ? ACTIVE_ORDER : ["PAID", "QUEUED"] }, archivedAt: picked ? undefined : null, createdAt: { gte: since } } },
     include: { order: { select: { id: true, orderNumber: true } }, upload: { select: { storageKey: true, fileDeletedAt: true } } },
     take: 10,
   });
@@ -99,6 +125,57 @@ export async function prepareOrderJobs(opts: { orderItemId?: string } = {}) {
       await db.machineJob.update({ where: { id: job.id }, data: { status: "NEEDS_FILE", error: err instanceof Error ? err.message : String(err) } });
     }
     await queueAsk(job.id);
+  }
+  return made;
+}
+
+/**
+ * Paid LightLab orders for made-to-order products that have a print file: one
+ * job per lamp. Each starts by itself when its colour is loaded (then waits for
+ * a clear plate and the time window as usual); otherwise you get the email.
+ * See shop-print.ts.
+ */
+export async function prepareShopJobs(opts: { orderId?: string } = {}) {
+  const printerId = onDemand.printerId;
+  if (await isOutOfService(printerId)) return 0;
+  const since = opts.orderId ? new Date(0) : await onDemandSince();
+  const items = await db.orderItem.findMany({
+    where: { ...(opts.orderId ? { orderId: opts.orderId } : {}), printerId: SHOP_PRINTER_ID, productId: { not: null }, order: { status: { in: opts.orderId ? ACTIVE_ORDER : ["PAID", "QUEUED"] }, archivedAt: opts.orderId ? undefined : null, createdAt: { gte: since } } },
+    include: { order: { select: { id: true, orderNumber: true } }, product: { include: { files: true } } },
+    take: 10,
+  });
+  let made = 0;
+  let live: Awaited<ReturnType<typeof printerLive>> | null = null;
+  for (const item of items) {
+    if (!item.product || !madeToOrder(item.product, item.variantId)) continue;
+    const file = pickPrintFile(item.product.files, item.colorName || null);
+    if (!file) continue; // nothing to print from: you make it the usual way
+    const have = await db.machineJob.count({ where: { orderItemId: item.id, status: { notIn: ["CANCELLED", "FAILED"] } } });
+    const hex = item.variantId ? ((JSON.parse(item.product.variants) as { id: string; hex: string | null }[]).find((v) => v.id === item.variantId)?.hex ?? null) : null;
+    for (let n = have; n < item.quantity; n++) {
+      const title = `${item.order.orderNumber} ${item.product.name}${item.colorName ? ` (${item.colorName})` : ""}${item.quantity > 1 ? ` ${n + 1} of ${item.quantity}` : ""}`.slice(0, 80);
+      const job = await db.machineJob.create({ data: { printerId, title, source: "order", orderId: item.order.id, orderItemId: item.id, status: "PREPARING" } });
+      made++;
+      try {
+        const bytes = await getStorage().get(file.storageKey);
+        await db.machineJob.update({ where: { id: job.id }, data: { ...(await attachFile(job.id, bytes)), status: "ASK" } });
+      } catch (err) {
+        logError("machine:shop-file", err);
+        await db.machineJob.update({ where: { id: job.id }, data: { status: "NEEDS_FILE", error: `Couldn't read ${file.fileName}: ${err instanceof Error ? err.message : err}` } });
+        await queueAsk(job.id);
+        continue;
+      }
+      live ??= await printerLive(printerId);
+      const filaments = JSON.parse((await db.machineJob.findUnique({ where: { id: job.id } }))!.filaments) as JobFilament[];
+      const spools = matchSpools(filaments, live.slots, hex);
+      const r = "mapping" in spools ? await approveJob(job.id, spools.mapping) : null;
+      if (!r?.ok) {
+        // Colour not loaded, or too long for one day: ask you instead.
+        const why = "missing" in spools ? spools.missing : r && !r.ok ? r.error : "";
+        await db.machineJob.update({ where: { id: job.id }, data: { status: "ASK", error: why ? `Didn't start by itself: ${why}` : null } });
+        await queueAsk(job.id);
+      }
+    }
   }
   return made;
 }
@@ -193,18 +270,35 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
 
     await db.machineJob.update({ where: { id: jobId }, data: { status: "STARTING" } });
     try {
-      const name = `cp-${job.id}.gcode.3mf`;
-      await uploadToPrinter(job.printerId, name, await getStorage().get(job.fileKey));
-      await startOnPrinter(job.printerId, { name, plate: job.plate, amsMapping: JSON.parse(job.amsMapping ?? "[0]") as number[], title: job.title });
+      const name = printerFileName(job.id);
+      const { bytes, title } = await forTheScreen(job, await getStorage().get(job.fileKey));
+      await uploadToPrinter(job.printerId, name, bytes);
+      await startOnPrinter(job.printerId, { name, plate: job.plate, amsMapping: JSON.parse(job.amsMapping ?? "[0]") as number[], title });
       await db.machineJob.update({ where: { id: jobId }, data: { status: "PRINTING", startedAt: new Date(), error: null } });
+      if (job.orderId) await notifyPrintStarted(job.orderId).catch((err) => logError("machine:notify-start", err));
       return "started";
     } catch (err) {
       logError("machine:start", err);
+      await removeFromPrinter(job.printerId, { names: [printerFileName(job.id)] }).catch(() => {});
       await db.machineJob.update({ where: { id: jobId }, data: { status: "FAILED", error: err instanceof Error ? err.message : String(err) } });
       return `Couldn't start it: ${err instanceof Error ? err.message : err}`;
     }
   } finally {
     starting.delete(jobId);
+  }
+}
+
+/** Orders: the Coastline (or LightLab) badge as the plate picture and "CP-1234 · Sam R." as the print name. Never blocks a print. */
+async function forTheScreen(job: { orderId: string | null; plate: number; title: string }, bytes: Uint8Array) {
+  if (!job.orderId) return { bytes, title: job.title };
+  try {
+    const order = await db.order.findUnique({ where: { id: job.orderId }, select: { orderNumber: true, customerName: true, items: { select: { productId: true, printerId: true } } } });
+    if (!order) return { bytes, title: job.title };
+    const who = { orderNumber: order.orderNumber, name: order.customerName, brand: isLightLabOrder(order.items) ? ("lightlab" as const) : ("coastline" as const) };
+    return { bytes: await brandPrintFile(bytes, job.plate, who), title: screenTitle(order.orderNumber, order.customerName) };
+  } catch (err) {
+    logError("machine:screen", err);
+    return { bytes, title: job.title };
   }
 }
 
@@ -225,9 +319,25 @@ export async function startWaitingNow(jobId: string, opts: StartOpts): Promise<A
   return { ok: false, error: r };
 }
 
+const printerFileName = (jobId: string) => `cp-${jobId}.gcode.3mf`;
+
+/** Once an hour, while nothing's printing: clear any of the site's old files a missed cleanup left behind. */
+let lastSweep = 0;
+async function sweepPrinterFiles() {
+  if (Date.now() - lastSweep < 60 * 60_000) return;
+  lastSweep = Date.now();
+  const busy = await db.machineJob.findMany({ where: { status: { in: ["STARTING", "PRINTING"] } }, select: { id: true, printerId: true } });
+  const printerIds = [...new Set((await db.machineJob.findMany({ where: { fileKey: { not: null } }, select: { printerId: true }, distinct: ["printerId"] })).map((j) => j.printerId))];
+  for (const printerId of printerIds) {
+    if (busy.some((b) => b.printerId === printerId)) continue;
+    await removeFromPrinter(printerId, { sweep: true }).catch((err) => logError("machine:sweep", err));
+  }
+}
+
 /** Every minute: prepare new orders, start waiting jobs, notice finished ones. */
 export async function machineTick() {
   if (onDemand.autoPrepare) await prepareOrderJobs().catch((err) => logError("machine:prepare", err));
+  if (onDemand.autoPrepare) await prepareShopJobs().catch((err) => logError("machine:prepare-shop", err));
   const waiting = await db.machineJob.findMany({ where: { status: "WAITING" }, orderBy: { approvedAt: "asc" } });
   for (const j of waiting) {
     const r = await tryStart(j.id, { anyTime: j.source === "upload" });
@@ -237,9 +347,16 @@ export async function machineTick() {
   for (const j of printing) {
     const live = await printerLive(j.printerId, 0);
     if (!live.online || !j.startedAt || Date.now() - j.startedAt.getTime() < 3 * 60_000) continue;
-    if (live.state === "FINISH" || live.state === "IDLE") await db.machineJob.update({ where: { id: j.id }, data: { status: "DONE", finishedAt: new Date() } });
-    else if (live.state === "FAILED") await db.machineJob.update({ where: { id: j.id }, data: { status: "FAILED", finishedAt: new Date(), error: "The printer stopped the print." } });
+    if (live.state === "FINISH" || live.state === "IDLE") {
+      await db.machineJob.update({ where: { id: j.id }, data: { status: "DONE", finishedAt: new Date() } });
+      if (j.orderId) await notifyPrintFinished(j.orderId).catch((err) => logError("machine:notify-done", err));
+    } else if (live.state === "FAILED") {
+      await db.machineJob.update({ where: { id: j.id }, data: { status: "FAILED", finishedAt: new Date(), error: "The printer stopped the print." } });
+    } else continue;
+    // Done with the file: take it off the printer so it doesn't fill up.
+    await removeFromPrinter(j.printerId, { names: [printerFileName(j.id)] }).catch((err) => logError("machine:cleanup", err));
   }
+  await sweepPrinterFiles();
 }
 
 /** Matches an order's colour to a loaded AMS slot (same type first, then nearest colour). */

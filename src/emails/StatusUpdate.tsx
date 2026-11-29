@@ -4,7 +4,7 @@ import type { Copy } from "@/lib/email/copy/types";
 import type { statusUpdateEmail } from "@/lib/email/copy/defs/orders";
 import { EmailLayout, H1, P, Paras, PillButton, accentFor } from "./components/Layout";
 
-export function StatusUpdate({ d, note, copy }: { d: OrderEmailData; note?: string | null; copy: Copy<typeof statusUpdateEmail> }) {
+export function StatusUpdate({ d, note, copy }: { d: OrderEmailData; note?: string | null; copy: Pick<Copy<typeof statusUpdateEmail>, "subject" | "heading" | "body" | "button"> }) {
   const accent = accentFor(d.lightlab);
   return (
     <EmailLayout preview={copy.subject} brand={d.lightlab ? "lightlab" : "coastline"}>

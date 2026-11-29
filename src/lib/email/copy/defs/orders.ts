@@ -74,4 +74,49 @@ export const statusUpdateEmail = defineEmail({
   },
 });
 
-export const orderEmails = [readyForPickupEmail, shippedEmail, statusUpdateEmail];
+export const onPrintBedEmail = defineEmail({
+  key: "on-print-bed",
+  name: "On the print bed",
+  group: "Orders",
+  to: "Customer",
+  when: "Once per order, when the first print for it starts on a connected printer. Skipped for prints under 45 minutes (they get only the \"printed\" email).",
+  vars: { ...orderVars, hours: "Roughly how long it takes, like \"about 3 h 20 min\"" },
+  fields: {
+    subject: { label: "Subject", default: "Your order {orderNumber} is on the print bed!" },
+    heading: { label: "Heading", default: "Your order is on the print bed, {firstName}!" },
+    body: { label: "Body", default: "Order {orderNumber} just started printing. It takes {hours}. We'll email you once more when it's printed.", long: true },
+    button: { label: "Button", default: "View order status" },
+  },
+});
+
+export const printedEmail = defineEmail({
+  key: "printed",
+  name: "Printed",
+  group: "Orders",
+  to: "Customer",
+  when: "Once per order, when every print in it has finished on a connected printer. Emails that would land between 9 pm and 8 am wait for the morning.",
+  vars: orderVars,
+  fields: {
+    subject: { label: "Subject", default: "Your order {orderNumber} has been printed!" },
+    heading: { label: "Heading", default: "Your order has been successfully printed!" },
+    body: { label: "Body", default: "Order {orderNumber} came off the printer looking good. Next we clean it up, and you'll hear from us when it's ready.", long: true },
+    button: { label: "Button", default: "View order status" },
+  },
+});
+
+export const pickupChangedEmail = defineEmail({
+  key: "pickup-changed",
+  name: "Pickup time changed",
+  group: "Orders",
+  to: "Customer",
+  when: "When you change a pickup order's date or time on its order page and leave \"Email the customer\" ticked.",
+  vars: { ...orderVars, pickup: "The new pickup day and time, like Saturday, December 6, 4 to 5 pm" },
+  fields: {
+    subject: { label: "Subject", default: "New pickup time for order {orderNumber}" },
+    heading: { label: "Heading", default: "Your pickup time has changed" },
+    body: { label: "Body", default: "Hi {firstName}, we've moved the pickup for order {orderNumber} to {pickup}. If that doesn't work for you, reply to this email and we'll find another time.", long: true },
+    button: { label: "Button", default: "View order status" },
+  },
+});
+
+export const orderEmails = [readyForPickupEmail, shippedEmail, statusUpdateEmail, onPrintBedEmail, printedEmail, pickupChangedEmail];

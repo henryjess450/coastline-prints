@@ -4,7 +4,7 @@ import { printers } from "@config/printers";
 import { requireAdmin } from "@/lib/admin/auth";
 import { logError } from "@/lib/api";
 import { savePlateRef, savePlateSettings, type PlateArea } from "@/lib/bambu/camera";
-import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
+import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, startOrderPrint, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
 import { controlPrinter } from "@/lib/bambu/printer";
 import { db } from "@/lib/db";
 import { setPrinterService } from "@/lib/printers/service";
@@ -46,6 +46,20 @@ export async function prepareNowAction(orderItemId: string) {
     return n ? { ok: true } : { ok: false, error: "It's already prepared, or not a paid order on this printer." };
   } catch (e) {
     logError("machine:prepare-now", e);
+    return { ok: false, error: err(e) };
+  }
+}
+
+/** "Start 3D print" on an order's page. */
+export async function startOrderPrintAction(orderId: string): Promise<ApproveResult> {
+  await requireAdmin();
+  try {
+    const r = await startOrderPrint(orderId);
+    revalidatePath(PATH);
+    revalidatePath(`/admin/orders/${orderId}`);
+    return r;
+  } catch (e) {
+    logError("machine:start-order", e);
     return { ok: false, error: err(e) };
   }
 }

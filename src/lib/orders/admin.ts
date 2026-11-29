@@ -83,3 +83,30 @@ export async function deleteOrder(orderId: string, typedNumber: string) {
   ]);
   return order.orderNumber;
 }
+
+/**
+ * Moves a pickup order to a new day and time (or clears it), for when you're
+ * swamped. Any day and time works here, not only the customer-facing slots.
+ * Emails the customer the new time when `notify` is true.
+ */
+export async function changePickup(orderId: string, date: string | null, time: string | null, opts: { notify?: boolean; note?: string | null } = {}) {
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new StatusChangeError("Pick a day.");
+  if (time && !/^\d{2}:\d{2}$/.test(time)) throw new StatusChangeError("That time doesn't look right.");
+  if (time && !date) throw new StatusChangeError("Pick a day for that time.");
+  const note = opts.note?.trim().slice(0, 1000) || null;
+  return db.$transaction(async (tx) => {
+    const order = await tx.order.findUnique({ where: { id: orderId } });
+    if (!order) throw new StatusChangeError("Order not found");
+    if (order.fulfillment === "SHIP") throw new StatusChangeError("This order ships, so it has no pickup.");
+    if (order.status === "PICKED_UP") throw new StatusChangeError("This order was already picked up.");
+    if (order.pickupDate === date && order.pickupTime === time) throw new StatusChangeError("That's the pickup it already has.");
+    await tx.order.update({ where: { id: orderId }, data: { pickupDate: date, pickupTime: time } });
+    const notify = !!opts.notify && !!order.customerEmail && !!date;
+    if (notify) {
+      await tx.outboxJob.create({
+        data: { kind: "email", template: "pickup-changed", payload: JSON.stringify({ orderId, note }), dedupeKey: `${orderId}:pickup:${date}:${time ?? ""}:${Date.now()}` },
+      });
+    }
+    return { notified: notify };
+  });
+}

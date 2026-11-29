@@ -8,7 +8,7 @@ import { resetSetting, saveMaterials, savePricing } from "@/lib/config/save";
 import { db } from "@/lib/db";
 import { sendNotificationsSoon } from "@/lib/notify/kick";
 import { retryJob } from "@/lib/notify/outbox";
-import { changeOrderStatus, deleteOrder, setOrderArchived, StatusChangeError } from "@/lib/orders/admin";
+import { changeOrderStatus, changePickup, deleteOrder, setOrderArchived, StatusChangeError } from "@/lib/orders/admin";
 import { confirmByOwner, EtransferConfirmError } from "@/lib/payments/etransfer.server";
 import { rateLimit } from "@/lib/ratelimit";
 import { saveSeason } from "@/lib/season";
@@ -84,6 +84,24 @@ export async function nextStepAction(_: ActionState, form: FormData): Promise<Ac
   } catch (err) {
     if (err instanceof StatusChangeError) return { error: err.message };
     logError("admin:next-step", err);
+    return { error: "That didn't save. Please try again." };
+  }
+}
+
+/** Order page: move the pickup to another day or time. */
+export async function changePickupAction(_: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const orderId = String(form.get("orderId") ?? "");
+  const date = String(form.get("date") ?? "").trim() || null;
+  const time = String(form.get("time") ?? "").trim() || null;
+  try {
+    const r = await changePickup(orderId, date, time, { notify: form.get("notify") === "on", note: String(form.get("note") ?? "") });
+    if (r.notified) sendNotificationsSoon("pickup-changed");
+    revalidateOrders(orderId);
+    return { ok: true, message: r.notified ? "Saved. The customer is being emailed the new time." : "Saved." };
+  } catch (err) {
+    if (err instanceof StatusChangeError) return { error: err.message };
+    logError("admin:pickup", err);
     return { error: "That didn't save. Please try again." };
   }
 }

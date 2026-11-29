@@ -1,6 +1,7 @@
 # Coastline Prints: production image.
 #   docker compose up -d --build
-FROM node:24-bookworm-slim AS base
+# Debian 13: OrcaSlicer's Linux build needs its newer system libraries.
+FROM node:24-trixie-slim AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
@@ -27,8 +28,29 @@ ENV NEXT_PUBLIC_MAX_UPLOAD_MB=$NEXT_PUBLIC_MAX_UPLOAD_MB \
 # Cap the build at 3 GB so a small Docker VM does not kill it (raise it if the build says "heap out of memory").
 RUN npx prisma generate && NODE_OPTIONS=--max-old-space-size=3072 npx next build
 
-# 3. Run it.
+# 3. OrcaSlicer for auto-slicing on-demand prints (PRINTING.md). Skipped when ORCA_APPIMAGE_URL
+#    is empty. Its own stage, so a code change doesn't download it again. The A1 Mini presets
+#    it uses are in slicer/presets (made by scripts/slicer/presets.mjs from Orca's own profiles).
+FROM base AS orca
+ARG ORCA_APPIMAGE_URL=""
+RUN mkdir -p /opt/orca && if [ -n "$ORCA_APPIMAGE_URL" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+      && curl -fsSL --retry 5 --retry-delay 10 "$ORCA_APPIMAGE_URL" -o /tmp/orca.AppImage && chmod +x /tmp/orca.AppImage \
+      && cd /tmp && /tmp/orca.AppImage --appimage-extract >/dev/null && cp -a /tmp/squashfs-root/. /opt/orca/ && chmod -R a+rX /opt/orca \
+      && rm -rf /tmp/orca.AppImage /tmp/squashfs-root /var/lib/apt/lists/*; \
+    fi
+
+# 4. Run it.
 FROM base AS runner
+ARG ORCA_APPIMAGE_URL=""
+# The libraries OrcaSlicer needs (only when it's being installed). Before the app copy so it stays cached.
+RUN if [ -n "$ORCA_APPIMAGE_URL" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libgtk-3-0t64 libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libglu1-mesa \
+        libsm6 libice6 libmspack0t64 libavformat61 libavcodec61 libswscale8 libavutil59 \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+COPY --from=orca /opt/orca /opt/orca
+COPY slicer/presets /opt/orca-presets
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3100 \
@@ -37,15 +59,6 @@ ENV NODE_ENV=production \
 COPY --from=build /app ./
 RUN mkdir -p /app/data /app/storage /app/backups \
  && chown -R node:node /app/data /app/storage /app/backups /app/.next
-# Optional: OrcaSlicer for auto-slicing on-demand prints (PRINTING.md).
-#   docker compose build --build-arg ORCA_APPIMAGE_URL=https://github.com/.../OrcaSlicer_Linux_....AppImage
-ARG ORCA_APPIMAGE_URL=""
-RUN if [ -n "$ORCA_APPIMAGE_URL" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends curl ca-certificates libgl1 libegl1 libgtk-3-0 libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
-      && curl -fsSL "$ORCA_APPIMAGE_URL" -o /tmp/orca.AppImage && chmod +x /tmp/orca.AppImage \
-      && cd /opt && /tmp/orca.AppImage --appimage-extract >/dev/null && mv squashfs-root orca && rm /tmp/orca.AppImage \
-      && rm -rf /var/lib/apt/lists/*; \
-    fi
 USER node
 EXPOSE 3100
 # Apply any new database migrations, then start the server.

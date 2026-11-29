@@ -138,7 +138,7 @@ export function PrintNowPanel(p: {
                 <div className="flex justify-between text-sm">
                   <span className="truncate">{live.job}</span>
                   <span className="font-mono">
-                    {live.percent}% · {live.remainingMin} min left
+                    {live.percent}% · {timeLeft(live.remainingMin)} left
                   </span>
                 </div>
                 <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-elev">
@@ -245,6 +245,13 @@ export function PrintNowPanel(p: {
       </section>
     </div>
   );
+}
+
+/** 323 → "5 h 23 min", 45 → "45 min". */
+function timeLeft(min: number) {
+  const m = Math.max(0, Math.round(min));
+  const h = Math.floor(m / 60);
+  return h ? `${h} h ${m % 60} min` : `${m} min`;
 }
 
 function JobHeader({ j, small }: { j: JobRow; small?: boolean }) {

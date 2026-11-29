@@ -5,7 +5,11 @@
 # Your settings and passwords come from .env (never committed).
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # OrcaSlicer for auto-slicing (PRINTING.md). Set ORCA_APPIMAGE_URL= (empty) in .env to leave it out.
+        ORCA_APPIMAGE_URL: ${ORCA_APPIMAGE_URL-https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.2/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.2.AppImage}
     restart: unless-stopped
     env_file: .env
     environment:
@@ -15,6 +19,10 @@ services:
       HOST: 0.0.0.0
       PORT: "3100"
       OUTBOX_WORKER: "on"
+      # The slicer and the A1 Mini presets built into the image. To use your own exported
+      # presets instead, put them in ./slicer, mount it, and set SLICER_PROFILES=/app/slicer in .env.
+      SLICER_PATH: /opt/orca/AppRun
+      SLICER_PROFILES: ${SLICER_PROFILES:-/opt/orca-presets}
     volumes:
       - coastline-data:/app/data # database
       - coastline-storage:/app/storage # uploaded STL files
