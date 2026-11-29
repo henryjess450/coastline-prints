@@ -12,7 +12,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
 COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
 ENV DATABASE_URL=file:/app/data/coastline.db
-RUN npm ci
+# The download cache survives failed builds, and slow downloads get retried instead of failing the build.
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --fetch-retries=6 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=180000 --fetch-timeout=600000 --maxsockets=6
 
 # 2. Build the site.
 FROM base AS build
