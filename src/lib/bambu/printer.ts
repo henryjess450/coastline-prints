@@ -184,13 +184,22 @@ export async function removeFromPrinter(printerId: string, opts: { names?: strin
   }
 }
 
+export function uploadTimeoutMs(bytes: number) {
+  return Math.max(120_000, Math.ceil(bytes / 50_000) * 1000);
+}
+
 export async function uploadToPrinter(printerId: string, name: string, bytes: Uint8Array) {
   const s = bambuSettings(printerId);
   if (!s) throw new Error("This printer isn't connected yet (see PRINTING.md).");
-  const ftp = new FtpClient(30_000);
+  // The printer takes files at about 170 KB/s and goes quiet until the last byte is written, so a 15 MB
+  // lamp takes ~90 s with no reply. Allow 50 KB/s, and never less than two minutes.
+  const ftp = new FtpClient(uploadTimeoutMs(bytes.byteLength));
   try {
     await ftp.access({ host: s.host, port: 990, user: "bblp", password: s.code, secure: "implicit", secureOptions: { rejectUnauthorized: false } });
     await ftp.uploadFrom(Readable.from(Buffer.from(bytes)), `/${name}`);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("Timeout")) throw new Error(`The printer stopped answering while the file was sent (${(bytes.byteLength / 1e6).toFixed(1)} MB). Check it's on Wi-Fi and try again.`);
+    throw err;
   } finally {
     ftp.close();
   }
