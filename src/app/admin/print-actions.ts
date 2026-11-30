@@ -4,8 +4,8 @@ import { printers } from "@config/printers";
 import { requireAdmin } from "@/lib/admin/auth";
 import { logError } from "@/lib/api";
 import { savePlateRef, savePlateSettings, type PlateArea } from "@/lib/bambu/camera";
-import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, startOrderPrint, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
-import { controlPrinter } from "@/lib/bambu/printer";
+import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, scheduleWaiting, setWaitingSlots, startOrderPrint, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
+import { AMS_MATERIALS, controlPrinter, setAmsSlot } from "@/lib/bambu/printer";
 import { db } from "@/lib/db";
 import { setPrinterService } from "@/lib/printers/service";
 
@@ -24,12 +24,43 @@ export async function setServiceAction(printerId: string, out: { reason: string;
   return { ok: true };
 }
 
-export async function goAction(jobId: string, amsMapping: number[], opts: { anyTime: boolean; plateConfirmed: boolean }): Promise<ApproveResult> {
+export async function goAction(jobId: string, amsMapping: number[], opts: { anyTime: boolean; plateConfirmed: boolean; startAt?: string | null }): Promise<ApproveResult> {
   await requireAdmin();
   const job = await db.machineJob.findUnique({ where: { id: jobId } });
-  const r = job?.status === "WAITING" ? await startWaitingNow(jobId, opts) : await goJob(jobId, amsMapping, opts);
+  const startAt = opts.startAt ? new Date(opts.startAt) : undefined;
+  const r = job?.status === "WAITING" ? await startWaitingNow(jobId, { anyTime: opts.anyTime, plateConfirmed: opts.plateConfirmed }, amsMapping) : await goJob(jobId, amsMapping, { ...opts, startAt });
   revalidatePath(PATH);
   return r;
+}
+
+/** Picking a spool on a waiting print saves it straight away, so it starts with that spool by itself. */
+export async function setSlotsAction(jobId: string, amsMapping: number[]): Promise<ApproveResult> {
+  await requireAdmin();
+  const r = await setWaitingSlots(jobId, amsMapping);
+  revalidatePath(PATH);
+  return r;
+}
+
+/** Move a waiting print to a set time (ISO), or null for "as soon as it can". */
+export async function scheduleAction(jobId: string, at: string | null, anyTime: boolean): Promise<ApproveResult> {
+  await requireAdmin();
+  const r = await scheduleWaiting(jobId, at ? new Date(at) : null, anyTime);
+  revalidatePath(PATH);
+  return r;
+}
+
+/** Tell the printer what's loaded in an AMS slot (material + colour). */
+export async function setAmsSlotAction(printerId: string, index: number, type: string, color: string) {
+  await requireAdmin();
+  if (!printers.some((p) => p.id === printerId)) return { ok: false, error: "Unknown printer." };
+  if (!Number.isInteger(index) || (index !== 254 && (index < 0 || index > 15))) return { ok: false, error: "Unknown slot." };
+  if (!AMS_MATERIALS[type]) return { ok: false, error: "Unknown material." };
+  try {
+    await setAmsSlot(printerId, { index, type, color });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: err(e) };
+  }
 }
 
 export async function declineAction(jobId: string) {
@@ -104,7 +135,7 @@ export async function savePlateAreaAction(printerId: string, area: PlateArea, to
 export async function emailApproveAction(jobId: string, token: string, amsMapping: number[], plateConfirmed: boolean): Promise<ApproveResult> {
   if (!checkApprovalToken(jobId, token)) return { ok: false, error: "This link isn't valid." };
   const job = await db.machineJob.findUnique({ where: { id: jobId } });
-  if (job?.status === "WAITING") return startWaitingNow(jobId, { plateConfirmed });
+  if (job?.status === "WAITING") return startWaitingNow(jobId, { plateConfirmed }, amsMapping);
   return approveJob(jobId, amsMapping, { plateConfirmed });
 }
 

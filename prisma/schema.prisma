@@ -817,6 +817,8 @@ model MachineJob {
   filaments   String    @default("[]")
   /// JSON number[]: the AMS slot chosen for each of the file's filaments.
   amsMapping  String?
+  /// JSON {type,color,name}[]: what was in those slots when it started (for the filament-used log).
+  spools      String?
   /// Don't start before this (the morning, when it can't finish by tonight's cutoff).
   startAfter  DateTime?
   error       String?

@@ -38,6 +38,15 @@ describe("the 9:15 pm print window", () => {
     expect(!r.ok && r.reason).toBe("too-early");
   });
 
+  it("starts at 8 am on weekends: Friday evening's held print waits for Saturday 8:00", () => {
+    const weekend = { ...rules, weekendStart: "08:00" };
+    const r = checkWindow(2 * 3600, at("2026-12-04", "19:30"), weekend);
+    if (!r.ok && r.reason === "too-late") expect(r.startAt.toISOString()).toBe(at("2026-12-05", "08:00").toISOString());
+    else throw new Error("expected too-late");
+    expect(!checkWindow(3600, at("2026-12-05", "07:30"), weekend).ok).toBe(true);
+    expect(checkWindow(3600, at("2026-12-07", "07:30"), weekend).ok).toBe(true);
+  });
+
   it("refuses a print longer than the whole day's window", () => {
     const r = checkWindow(15 * 3600, at("2026-12-03", "07:00"), rules);
     expect(!r.ok && r.reason).toBe("too-long");

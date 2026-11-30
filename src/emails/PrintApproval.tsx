@@ -78,3 +78,16 @@ export function PlateBlocked({ adminHref, copy }: { adminHref: string; copy: Cop
     </EmailLayout>
   );
 }
+
+/** A print failed, errored, stalled or the printer went quiet. */
+export function PrintProblem({ adminHref, heading, body, subject, button }: { adminHref: string; heading: string; body: string; subject: string; button: string }) {
+  return (
+    <EmailLayout preview={subject} footerNote="On-demand printing. Only sent to you.">
+      <H1>{heading}</H1>
+      <Paras muted text={body} />
+      <Section style={{ marginTop: 8 }}>
+        <PillButton href={adminHref}>{button}</PillButton>
+      </Section>
+    </EmailLayout>
+  );
+}

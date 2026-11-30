@@ -177,6 +177,13 @@ async function deliver(kind: string, template: string, payload: Payload, jobId: 
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }
+  if (kind === "email" && template === "print-problem") {
+    const { buildPrintProblemEmail } = await import("@/lib/bambu/approval-email");
+    const p = payload as unknown as { jobId?: string; kind?: "failed" | "error" | "stuck" | "offline"; detail?: string; percent?: number };
+    const email = await buildPrintProblemEmail(p.jobId ?? "", p.kind ?? "failed", p.detail ?? "", p.percent ?? 0);
+    if (email) await (mailer ?? getMailer()).send(email, jobId);
+    return;
+  }
   if (kind === "email" && template === "review-request") {
     // Skipped (not failed) if the order was moved back, they opted out, or the review link was removed.
     const { buildReviewEmail } = await import("@/lib/reviews");

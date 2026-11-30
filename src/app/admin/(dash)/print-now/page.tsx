@@ -2,6 +2,7 @@ import { onDemand, printers } from "@config/printers";
 import { PrintNowPanel, type JobRow } from "@/components/admin/printing/PrintNowPanel";
 import { requireAdmin } from "@/lib/admin/auth";
 import { getPlateRef } from "@/lib/bambu/camera";
+import { filamentByMonth } from "@/lib/bambu/filament-log";
 import { ACTIVE, type JobFilament } from "@/lib/bambu/jobs";
 import { bambuSettings } from "@/lib/bambu/printer";
 import { slicerReady } from "@/lib/bambu/slice";
@@ -19,7 +20,7 @@ export const dynamic = "force-dynamic";
 export default async function PrintNowPage() {
   await requireAdmin();
   const printerId = onDemand.printerId;
-  const [cfg, service, plate, jobs, waitingItems] = await Promise.all([
+  const [cfg, service, plate, jobs, waitingItems, filament] = await Promise.all([
     getEffectiveConfig(),
     getPrinterService(),
     getPlateRef(printerId),
@@ -30,6 +31,7 @@ export default async function PrintNowPage() {
       orderBy: { order: { createdAt: "asc" } },
       take: 20,
     }),
+    filamentByMonth(3),
   ]);
   const colourOf = (material: string, colorId: string) => cfg.materials.find((m) => m.id === material)?.colors.find((c) => c.id === colorId)?.hex ?? "#888888";
   const items = await db.orderItem.findMany({ where: { id: { in: jobs.map((j) => j.orderItemId).filter((x): x is string => !!x) } } });
@@ -48,6 +50,7 @@ export default async function PrintNowPage() {
       filaments: JSON.parse(j.filaments) as JobFilament[],
       want: it ? { type: it.material, color: colourOf(it.material, it.colorId), name: `${it.colorName} ${it.material}` } : null,
       startAfter: j.startAfter?.toISOString() ?? null,
+      amsMapping: j.amsMapping ? (JSON.parse(j.amsMapping) as number[]) : null,
       at: (j.startedAt ?? j.createdAt).toISOString(),
     };
   });
@@ -58,10 +61,15 @@ export default async function PrintNowPage() {
       printerName={printers.find((p) => p.id === printerId)?.name ?? printerId}
       connected={!!bambuSettings(printerId)}
       slicer={slicerReady()}
-      rules={{ mustEndBy: onDemand.mustEndBy, earliestStart: onDemand.earliestStart, auto: onDemand.autoPrepare }}
+      rules={{ mustEndBy: onDemand.mustEndBy, earliestStart: onDemand.earliestStart, weekendStart: onDemand.weekendStart, auto: onDemand.autoPrepare }}
       plate={plate ? { savedAt: plate.savedAt, area: plate.area, tolerance: plate.tolerance } : null}
       fleet={printers.map((p) => ({ id: p.id, name: p.name, out: service[p.id] ?? null }))}
       jobs={rows}
+      filament={filament}
+      palette={[
+        ...cfg.materials.map((m) => ({ type: m.id as string, colors: m.colors.filter((c) => c.available).map((c) => ({ name: c.name, hex: c.hex })) })),
+        ...["TPU", "ABS", "ASA"].filter((t) => !cfg.materials.some((m) => m.id === t)).map((type) => ({ type, colors: [] })),
+      ]}
       unprepared={waitingItems.filter((i) => !jobbed.has(i.id)).map((i) => ({ id: i.id, label: `${i.order.orderNumber} ${i.fileName}${i.quantity > 1 ? ` ×${i.quantity}` : ""}` }))}
     />
   );

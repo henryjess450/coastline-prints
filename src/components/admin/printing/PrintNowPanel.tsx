@@ -1,10 +1,13 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { controlAction, declineAction, goAction, prepareNowAction, saveEmptyPlateAction, savePlateAreaAction, setServiceAction } from "@/app/admin/print-actions";
+import { controlAction, declineAction, goAction, prepareNowAction, saveEmptyPlateAction, scheduleAction, setSlotsAction, savePlateAreaAction, setServiceAction } from "@/app/admin/print-actions";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/cn";
+import type { FilamentMonth } from "@/lib/bambu/filament-log";
+import { AmsSlots, type Palette } from "./AmsEditor";
+import { FilamentUsed } from "./FilamentUsed";
 import { CameraImage, JobStarter, type Filament, type Slot } from "./JobStarter";
 
 export type JobRow = {
@@ -18,6 +21,8 @@ export type JobRow = {
   filaments: Filament[];
   want: { type: string; color: string; name: string } | null;
   startAfter: string | null;
+  /** The AMS slot saved for each of the file's filaments (set once it's said yes). */
+  amsMapping: number[] | null;
   at: string;
 };
 
@@ -45,11 +50,13 @@ export function PrintNowPanel(p: {
   printerName: string;
   connected: boolean;
   slicer: boolean;
-  rules: { mustEndBy: string; earliestStart: string; auto: boolean };
+  rules: { mustEndBy: string; earliestStart: string; weekendStart: string; auto: boolean };
   plate: { savedAt: string; area: Area; tolerance: number } | null;
   fleet: { id: string; name: string; out: { reason: string; backOn: string | null; since: string } | null }[];
   jobs: JobRow[];
   unprepared: { id: string; label: string }[];
+  palette: Palette;
+  filament: FilamentMonth[];
 }) {
   const router = useRouter();
   const [live, setLive] = useState<Live | null>(null);
@@ -100,7 +107,7 @@ export function PrintNowPanel(p: {
         <div>
           <h1 className="font-display text-3xl font-bold">Print now</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
-            Send a print to the {p.printerName} with one press. Orders on it {p.rules.auto ? "get sliced and emailed to you to approve" : "wait for you here"}. Nothing starts before {fmt(p.rules.earliestStart)} or if it would still be running at {fmt(p.rules.mustEndBy)}, and nothing starts by itself unless the camera sees a clear plate.
+            Send a print to the {p.printerName} with one press. Orders on it {p.rules.auto ? "get sliced and emailed to you to approve" : "wait for you here"}. Nothing starts before {fmt(p.rules.earliestStart)} on weekdays ({fmt(p.rules.weekendStart)} on weekends) or if it would still be running at {fmt(p.rules.mustEndBy)}, and nothing starts by itself unless the camera sees a clear plate.
           </p>
         </div>
       </header>
@@ -160,19 +167,7 @@ export function PrintNowPanel(p: {
                 </div>
               </div>
             )}
-            <div>
-              <div className="mb-1.5 text-xs font-medium text-muted">AMS</div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(live?.slots ?? []).map((s) => (
-                  <div key={s.index} className={cn("rounded-xl border px-2.5 py-2 text-xs", live?.loaded === s.index ? "border-accent" : "border-line")}>
-                    <span className="mb-1 block size-4 rounded-full border border-line" style={{ backgroundColor: s.color ?? "transparent" }} />
-                    <span className="block font-semibold">{s.label}</span>
-                    <span className="block truncate text-muted">{s.empty ? "Empty" : s.name}</span>
-                  </div>
-                ))}
-                {live && !live.slots.length && <p className="col-span-full text-sm text-muted">No AMS reported yet.</p>}
-              </div>
-            </div>
+            <AmsSlots printerId={p.printerId} slots={live?.slots ?? []} loaded={live?.loaded ?? null} palette={p.palette} online={!!live?.online} />
             <PlateTools printerId={p.printerId} cam={cam} plate={p.plate} pending={pending} act={act} />
           </Card>
 
@@ -216,6 +211,19 @@ export function PrintNowPanel(p: {
                 filaments={j.filaments}
                 want={j.want}
                 slots={live?.slots ?? []}
+                saved={j.amsMapping}
+                schedule
+                onPick={j.status === "WAITING" ? (mapping) => setSlotsAction(j.id, mapping) : undefined}
+                scheduledAt={j.status === "WAITING" ? j.startAfter : null}
+                onSchedule={
+                  j.status === "WAITING"
+                    ? async (at, anyTime) => {
+                        const r = await scheduleAction(j.id, at, anyTime);
+                        router.refresh();
+                        return r;
+                      }
+                    : undefined
+                }
                 cameraSrc={p.connected ? cam : null}
                 allowAnyTime={j.source === "upload"}
                 goLabel={j.status === "WAITING" ? "Start now" : "Go"}
@@ -243,6 +251,8 @@ export function PrintNowPanel(p: {
           </ul>
         )}
       </section>
+
+      <FilamentUsed months={p.filament} />
     </div>
   );
 }
@@ -264,7 +274,7 @@ function JobHeader({ j, small }: { j: JobRow; small?: boolean }) {
           {j.source === "upload" ? "Your file" : "Order"}
           {j.time && ` · about ${j.time}`}
           {j.grams ? ` · ${Math.round(j.grams)} g` : ""}
-          {j.startAfter && j.status === "WAITING" && ` · starts ${new Date(j.startAfter).toLocaleString("en-CA", { weekday: "short", hour: "numeric", minute: "2-digit" })}`}
+          {j.startAfter && j.status === "WAITING" && ` · starts ${new Date(j.startAfter).toLocaleString("en-CA", { timeZone: "America/Vancouver", weekday: "short", hour: "numeric", minute: "2-digit" })}`}
         </div>
       </div>
       <span className={cn("text-sm font-medium", s.tone)}>{s.label}</span>

@@ -9,6 +9,8 @@ import "server-only";
 export const privateSite = {
   pickupAddress: process.env.PICKUP_ADDRESS || "Pickup address not set (add PICKUP_ADDRESS to .env)",
   ownerEmail: process.env.OWNER_EMAIL ?? "coastline.printz@gmail.com",
+  /** Where failed / stuck / errored print alerts go (PRINT_ALERT_EMAIL in .env to change it). */
+  printAlertEmail: process.env.PRINT_ALERT_EMAIL || "henryjess450@gmail.com",
   /**
    * The return address on shipping labels, lines split with "|", e.g.
    * SHIP_FROM_ADDRESS="123 Main St|Victoria BC  V8W 1A1". The business name

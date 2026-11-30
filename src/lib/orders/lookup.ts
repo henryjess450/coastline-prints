@@ -1,5 +1,6 @@
 import "server-only";
 import { pickup } from "@config/pickup";
+import { orderPrintProgress, type PrintProgress } from "@/lib/bambu/progress";
 import { db } from "@/lib/db";
 import { formatPickup } from "@/lib/pickup";
 import { isTracked } from "@/lib/shipping/address";
@@ -16,6 +17,8 @@ export type CustomerOrderView = {
   shipping: { place: string; tracked: boolean; tracking: { number: string; url: string } | null } | null;
   items: { fileName: string; quantity: number; material: string; colorName: string }[];
   history: { status: string; at: string }[];
+  /** On a connected printer: printing now (percent), queued, or printed. */
+  print: PrintProgress | null;
 };
 
 /** Both the order number and the email must match. */
@@ -37,5 +40,6 @@ export async function findOrderForCustomer(orderNumber: string, email: string): 
         : null,
     items: order.items.map((i) => ({ fileName: i.fileName, quantity: i.quantity, material: i.material, colorName: i.colorName })),
     history: order.events.map((e) => ({ status: e.toStatus, at: e.createdAt.toISOString() })),
+    print: ["PAID", "QUEUED", "PRINTING"].includes(order.status) ? await orderPrintProgress(order.id).catch(() => null) : null,
   };
 }

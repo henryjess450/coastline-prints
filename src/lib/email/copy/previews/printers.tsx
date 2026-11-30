@@ -1,5 +1,5 @@
 import "server-only";
-import { renderApprovalEmail, renderPlateBlockedEmail } from "@/lib/bambu/approval-email";
+import { renderApprovalEmail, renderPlateBlockedEmail, renderPrintProblemEmail, type ProblemKind } from "@/lib/bambu/approval-email";
 import type { EmailPreviews } from "./types";
 
 const slots = [
@@ -9,7 +9,18 @@ const slots = [
   { index: 3, label: "Slot 4", type: "", color: null, name: "Empty", remain: null, empty: true },
 ];
 
+const PROBLEM: Record<ProblemKind, string> = {
+  failed: "The printer stopped the print (error 0300-4000-0002-0001).",
+  error: "Filament ran out or tangled (error 0700-2000-0002-0001).",
+  stuck: "34 minutes",
+  offline: "15 minutes",
+};
+
 export const printerPreviews: EmailPreviews = {
+  "print-problem": (v) => {
+    const kind = (v && v in PROBLEM ? v : "failed") as ProblemKind;
+    return renderPrintProblemEmail({ title: "CP-2611-SAMP dragon-planter.stl", printerId: "a1-mini", kind, detail: PROBLEM[kind], percent: 43 });
+  },
   "plate-blocked": () => renderPlateBlockedEmail({ title: "CP-2611-SAMP dragon-planter.stl", printerId: "a1-mini", reason: "Something looks like it's on the plate (14% of it changed)." }),
   "print-approval": (v) => {
     // A 2 pm "now" for the start-now example; 8 pm for the one that waits for morning.

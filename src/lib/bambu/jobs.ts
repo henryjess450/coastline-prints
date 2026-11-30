@@ -14,7 +14,7 @@ import { madeToOrder, matchSpools, pickPrintFile, SHOP_PRINTER_ID } from "./shop
 import { isIdle, printerLive, removeFromPrinter, startOnPrinter, uploadToPrinter } from "./printer";
 import { readSliced, type SlicedPlate } from "./sliced";
 import { sliceItem, SlicerNotSetUp } from "./slice";
-import { checkWindow } from "./window";
+import { checkWindow, whenLabel } from "./window";
 
 /*
  * Prints sent to a networked printer. Each one is a MachineJob:
@@ -204,6 +204,13 @@ export async function approveJob(jobId: string, amsMapping: number[], opts: Star
   const need = Math.max(1, filaments.length ? Math.max(...filaments.map((f) => f.id)) : 1);
   if (amsMapping.length < need || amsMapping.some((s) => !Number.isInteger(s) || s < 0)) return { ok: false, error: "Pick a filament for each colour." };
 
+  if (opts.startAt) {
+    const bad = await scheduleProblem(job, opts.startAt, opts.anyTime);
+    if (bad) return { ok: false, error: bad };
+    await db.machineJob.update({ where: { id: jobId }, data: { status: "WAITING", amsMapping: JSON.stringify(amsMapping.slice(0, need)), startAfter: opts.startAt, approvedAt: new Date(), error: null } });
+    return { ok: true, message: `Scheduled. It starts by itself ${whenLabel(opts.startAt)}.` };
+  }
+
   const window = checkWindow(job.printSeconds ?? 0);
   if (!window.ok && window.reason === "too-long" && !opts.anyTime) {
     return { ok: false, error: `It's too long to finish in one day before ${onDemand.mustEndBy.replace(/^0/, "")}, so it can't run on its own. Start it from the printer if you want it anyway.` };
@@ -232,7 +239,35 @@ const starting = new Set<string>();
  * anyTime: skip the cutoff (your own uploads). plateConfirmed: you looked and
  * said the plate is clear, so the camera check is skipped for this start only.
  */
-type StartOpts = { anyTime?: boolean; plateConfirmed?: boolean };
+type StartOpts = { anyTime?: boolean; plateConfirmed?: boolean; startAt?: Date };
+
+/** Why a print can't be scheduled for `at`, or null if it can. Orders must fit the day's window; your own files can run any time if you say so. */
+async function scheduleProblem(job: { source: string; printSeconds: number | null }, at: Date, anyTime?: boolean) {
+  if (Number.isNaN(at.getTime())) return "Pick a date and time.";
+  if (at.getTime() < Date.now() - 60_000) return "That time has already gone.";
+  if (at.getTime() > Date.now() + 60 * 86400_000) return "Pick a time in the next two months.";
+  if (anyTime && job.source === "upload") return null;
+  const w = checkWindow(job.printSeconds ?? 0, at);
+  if (w.ok) return null;
+  const t = (hhmm: string) => hhmm.replace(/^0/, "");
+  const to = t(onDemand.mustEndBy);
+  if (w.reason === "too-long") return `It's too long to fit between ${t(onDemand.earliestStart)} and ${to}.`;
+  return w.reason === "too-early"
+    ? `Nothing starts before ${t(onDemand.earliestStart)} on weekdays or ${t(onDemand.weekendStart)} on weekends.`
+    : `Starting then, it wouldn't finish by ${to}. The soonest it fits is ${whenLabel(w.startAt)}.`;
+}
+
+/** Move a waiting print to a set time, or null for "as soon as it can". */
+export async function scheduleWaiting(jobId: string, at: Date | null, anyTime?: boolean): Promise<ApproveResult> {
+  const job = await db.machineJob.findUnique({ where: { id: jobId } });
+  if (!job || job.status !== "WAITING") return { ok: false, error: "That print isn't waiting any more." };
+  if (at) {
+    const bad = await scheduleProblem(job, at, anyTime);
+    if (bad) return { ok: false, error: bad };
+  }
+  await db.machineJob.update({ where: { id: jobId }, data: { startAfter: at, error: null } });
+  return { ok: true, message: at ? `It starts by itself ${whenLabel(at)}.` : "It starts as soon as the printer and the time window allow." };
+}
 
 /** Sends a WAITING job to the printer if it's free, the plate is clear and the window allows. */
 async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" | "busy" | "later" | "plate" | string> {
@@ -268,7 +303,10 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
       }
     }
 
-    await db.machineJob.update({ where: { id: jobId }, data: { status: "STARTING" } });
+    // What's in the chosen slots right now, for the filament-used log.
+    const mapping = JSON.parse(job.amsMapping ?? "[0]") as number[];
+    const spools = mapping.map((i) => live.slots.find((sl) => sl.index === i)).map((sl) => (sl ? { type: sl.type, color: sl.color, name: sl.name } : null));
+    await db.machineJob.update({ where: { id: jobId }, data: { status: "STARTING", spools: JSON.stringify(spools) } });
     try {
       const name = printerFileName(job.id);
       const { bytes, title } = await forTheScreen(job, await getStorage().get(job.fileKey));
@@ -281,6 +319,7 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
       logError("machine:start", err);
       await removeFromPrinter(job.printerId, { names: [printerFileName(job.id)] }).catch(() => {});
       await db.machineJob.update({ where: { id: jobId }, data: { status: "FAILED", error: err instanceof Error ? err.message : String(err) } });
+      await printProblem(jobId, "failed", `It couldn't start: ${err instanceof Error ? err.message : err}`, 0);
       return `Couldn't start it: ${err instanceof Error ? err.message : err}`;
     }
   } finally {
@@ -305,8 +344,23 @@ async function forTheScreen(job: { orderId: string | null; plate: number; title:
 /** Go (the owner's own file): start now, or wait for the printer. */
 export const goJob = (jobId: string, amsMapping: number[], opts: StartOpts) => approveJob(jobId, amsMapping, opts);
 
-/** Start a waiting job now (after you cleared the plate, or to confirm it's clear). */
-export async function startWaitingNow(jobId: string, opts: StartOpts): Promise<ApproveResult> {
+/** Change which AMS slot(s) a waiting job uses; it starts with these when its time comes. */
+export async function setWaitingSlots(jobId: string, amsMapping: number[]): Promise<ApproveResult> {
+  const job = await db.machineJob.findUnique({ where: { id: jobId } });
+  if (!job || job.status !== "WAITING") return { ok: false, error: "That print isn't waiting any more." };
+  const filaments = JSON.parse(job.filaments) as JobFilament[];
+  const need = Math.max(1, filaments.length ? Math.max(...filaments.map((f) => f.id)) : 1);
+  if (amsMapping.length < need || amsMapping.some((s) => !Number.isInteger(s) || s < 0)) return { ok: false, error: "Pick a filament for each colour." };
+  await db.machineJob.update({ where: { id: jobId }, data: { amsMapping: JSON.stringify(amsMapping.slice(0, need)) } });
+  return { ok: true, message: "Saved." };
+}
+
+/** Start a waiting job now (after you cleared the plate, or to confirm it's clear). Saves `amsMapping` first if given. */
+export async function startWaitingNow(jobId: string, opts: StartOpts, amsMapping?: number[]): Promise<ApproveResult> {
+  if (amsMapping) {
+    const saved = await setWaitingSlots(jobId, amsMapping);
+    if (!saved.ok) return saved;
+  }
   const job = await db.machineJob.findUnique({ where: { id: jobId } });
   if (!job || job.status !== "WAITING") return { ok: false, error: "That print isn't waiting." };
   if (job.startAfter && job.startAfter > new Date() && !opts.anyTime) return { ok: false, error: "It's waiting for the morning so it can end before the cutoff." };
@@ -334,6 +388,14 @@ async function sweepPrinterFiles() {
   }
 }
 
+/** Progress seen per printing job (in memory: a restart just starts watching again). */
+const watching: Record<string, { percent: number; since: number; seen: number }> = {};
+
+/** Emails the "print problem" alert, once per job for each kind of problem. */
+async function printProblem(jobId: string, kind: "failed" | "error" | "stuck" | "offline", detail: string, percent: number) {
+  await db.outboxJob.create({ data: { kind: "email", template: "print-problem", payload: JSON.stringify({ orderId: "", jobId, kind, detail, percent }), dedupeKey: `print-problem:${kind}:${jobId}` } }).catch(() => {});
+}
+
 /** Every minute: prepare new orders, start waiting jobs, notice finished ones. */
 export async function machineTick() {
   if (onDemand.autoPrepare) await prepareOrderJobs().catch((err) => logError("machine:prepare", err));
@@ -346,13 +408,29 @@ export async function machineTick() {
   const printing = await db.machineJob.findMany({ where: { status: "PRINTING" } });
   for (const j of printing) {
     const live = await printerLive(j.printerId, 0);
-    if (!live.online || !j.startedAt || Date.now() - j.startedAt.getTime() < 3 * 60_000) continue;
+    const watch = (watching[j.id] ??= { percent: -1, since: Date.now(), seen: Date.now() });
+    if (!live.online) {
+      // Quiet for 15 minutes mid-print: worth a look.
+      if (Date.now() - watch.seen > 15 * 60_000) await printProblem(j.id, "offline", `${Math.round((Date.now() - watch.seen) / 60_000)} minutes`, Math.max(0, watch.percent));
+      continue;
+    }
+    watch.seen = Date.now();
+    if (!j.startedAt || Date.now() - j.startedAt.getTime() < 3 * 60_000) continue;
     if (live.state === "FINISH" || live.state === "IDLE") {
       await db.machineJob.update({ where: { id: j.id }, data: { status: "DONE", finishedAt: new Date() } });
       if (j.orderId) await notifyPrintFinished(j.orderId).catch((err) => logError("machine:notify-done", err));
     } else if (live.state === "FAILED") {
-      await db.machineJob.update({ where: { id: j.id }, data: { status: "FAILED", finishedAt: new Date(), error: "The printer stopped the print." } });
-    } else continue;
+      const why = live.printError ? `The printer stopped it (error ${live.printError}).` : "The printer stopped the print.";
+      await db.machineJob.update({ where: { id: j.id }, data: { status: "FAILED", finishedAt: new Date(), error: why } });
+      await printProblem(j.id, "failed", why, live.percent);
+    } else {
+      if (live.printError) await printProblem(j.id, "error", `error ${live.printError}${live.state === "PAUSE" ? " (it's paused)" : ""}.`, live.percent);
+      // Same percent for 30 minutes while it says it's running: stuck. (Pauses don't count.)
+      if (live.percent !== watch.percent || live.state !== "RUNNING") Object.assign(watch, { percent: live.percent, since: Date.now() });
+      else if (Date.now() - watch.since > 30 * 60_000) await printProblem(j.id, "stuck", `${Math.round((Date.now() - watch.since) / 60_000)} minutes`, live.percent);
+      continue;
+    }
+    delete watching[j.id];
     // Done with the file: take it off the printer so it doesn't fill up.
     await removeFromPrinter(j.printerId, { names: [printerFileName(j.id)] }).catch((err) => logError("machine:cleanup", err));
   }

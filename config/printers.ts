@@ -74,7 +74,8 @@ export const receiptQuietHours = {
  * - mustEndBy: a print may never still be running after this (shop time,
  *   24-hour "HH:MM"). A job that can't finish by then today waits for
  *   tomorrow's `earliestStart`; one too long to fit in a day isn't started.
- * - earliestStart: don't start anything before this in the morning.
+ * - earliestStart: don't start anything before this on weekday mornings.
+ * - weekendStart: the same for Saturday and Sunday.
  * - bufferMin: extra minutes added to the slicer's estimate (heating,
  *   levelling, the estimate running short).
  * - autoPrepare: get paid orders ready and ask you about them by itself.
@@ -84,6 +85,7 @@ export const onDemand = {
   printerId: "a1-mini",
   mustEndBy: "21:15",
   earliestStart: "07:00",
+  weekendStart: "08:00",
   bufferMin: 10,
   autoPrepare: true,
 };

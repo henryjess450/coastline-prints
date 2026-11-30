@@ -2,10 +2,10 @@ import "server-only";
 import { render, toPlainText } from "@react-email/render";
 import { onDemand, printers } from "@config/printers";
 import { privateSite } from "@config/private.server";
-import { PlateBlocked, PrintApproval, type PrintApprovalData } from "@/emails/PrintApproval";
+import { PlateBlocked, PrintApproval, PrintProblem, type PrintApprovalData } from "@/emails/PrintApproval";
 import { getEffectiveConfig } from "@/lib/config/effective";
 import { emailCopy } from "@/lib/email/copy/server";
-import { plateBlockedEmail, printApprovalEmail } from "@/lib/email/copy/defs/printers";
+import { plateBlockedEmail, printApprovalEmail, printProblemEmail } from "@/lib/email/copy/defs/printers";
 import { appUrl } from "@/lib/email/data";
 import type { OutgoingEmail } from "@/lib/email/transport";
 import { db } from "@/lib/db";
@@ -94,4 +94,22 @@ export async function renderPlateBlockedEmail(i: { title: string; printerId: str
   const copy = await emailCopy(plateBlockedEmail, { title: i.title, printer: printers.find((p) => p.id === i.printerId)?.shortName ?? i.printerId, reason: i.reason });
   const html = await render(<PlateBlocked adminHref={`${appUrl()}/admin/print-now`} copy={copy} />);
   return { to: privateSite.ownerEmail, subject: copy.subject, html, text: toPlainText(html) };
+}
+
+export type ProblemKind = "failed" | "error" | "stuck" | "offline";
+const KIND = { failed: "", error: "Error", stuck: "Stuck", offline: "Offline" } as const;
+
+/** "Print problem" to the owner. Built from what was saved when the problem was seen. */
+export async function buildPrintProblemEmail(jobId: string, kind: ProblemKind, detail: string, percent: number): Promise<OutgoingEmail | null> {
+  const job = await db.machineJob.findUnique({ where: { id: jobId } });
+  if (!job) return null;
+  return renderPrintProblemEmail({ title: job.title, printerId: job.printerId, kind, detail, percent });
+}
+
+export async function renderPrintProblemEmail(i: { title: string; printerId: string; kind: ProblemKind; detail: string; percent: number }): Promise<OutgoingEmail> {
+  const copy = await emailCopy(printProblemEmail, { title: i.title, printer: printers.find((p) => p.id === i.printerId)?.shortName ?? i.printerId, detail: i.detail, percent: `${i.percent}%` });
+  const k = KIND[i.kind];
+  const subject = copy[`subject${k}`];
+  const html = await render(<PrintProblem adminHref={`${appUrl()}/admin/print-now`} subject={subject} heading={copy[`heading${k}`]} body={copy[`body${k}`]} button={copy.button} />);
+  return { to: privateSite.printAlertEmail, subject, html, text: toPlainText(html) };
 }

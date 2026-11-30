@@ -13,6 +13,8 @@ import { getLampSettings, inQuietHours } from "@/lib/lamp/server";
 import { LAMP_ANIMS, type LampAnim } from "@/lib/lamp/animations";
 import { ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { LivePrint } from "@/components/orders/LivePrint";
+import { orderPrintProgress } from "@/lib/bambu/progress";
 import { db } from "@/lib/db";
 import { hours, money } from "@/lib/format";
 import { formatPickup } from "@/lib/pickup";
@@ -42,6 +44,7 @@ export default async function OrderConfirmationPage({ params }: { params: Promis
   const lamp = lightlab ? await getLampSettings().catch(() => null) : null;
   const place = order.fulfillment === "SHIP" ? null : await pickupPlaceFor(order);
   const pickupWhen = place?.market?.when ?? formatPickup(order.pickupDate, order.pickupTime, pickup);
+  const progress = ["PAID", "QUEUED", "PRINTING"].includes(order.status) ? await orderPrintProgress(order.id).catch(() => null) : null;
   const statusHref = `/status?order=${encodeURIComponent(order.orderNumber)}`;
   const shipTo = shippingAddressLines(order);
   const tracked = isTracked(order);
@@ -68,7 +71,13 @@ export default async function OrderConfirmationPage({ params }: { params: Promis
         )}
       </div>
 
-      <div className="mt-14 grid gap-6 md:grid-cols-2">
+      {progress && (
+        <div className="mt-10">
+          <LivePrint token={token} initial={progress} />
+        </div>
+      )}
+
+      <div className={progress ? "mt-6 grid gap-6 md:grid-cols-2" : "mt-14 grid gap-6 md:grid-cols-2"}>
         {shipTo ? (
           <Card flat highlight className="p-6 sm:p-8">
             <h2 className="font-display text-lg font-semibold">Shipping</h2>

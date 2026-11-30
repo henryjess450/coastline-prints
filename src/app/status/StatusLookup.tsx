@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useActionState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { PrintProgressCard } from "@/components/orders/LivePrint";
 import { orderStatuses, statusIndex, statusInfo } from "@/lib/orders/status";
 import { cn } from "@/lib/cn";
 import { lookupOrderAction, type LookupState } from "./actions";
@@ -56,6 +57,11 @@ function Tracker({ order }: { order: NonNullable<LookupState["order"]> }) {
         </div>
         <p className="mt-1 text-lg font-semibold">{info.label}</p>
         <p className="text-muted">{info.customer}</p>
+        {order.print && (
+          <div className="mt-5">
+            <PrintProgressCard p={order.print} />
+          </div>
+        )}
 
         <ol className="relative mt-8 space-y-0" aria-label="Order progress">
           {ORDER_STATUSES.map((s, i) => {

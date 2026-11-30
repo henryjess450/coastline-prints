@@ -55,4 +55,34 @@ export const plateBlockedEmail = defineEmail({
   },
 });
 
-export const printerEmails = [printApprovalEmail, plateBlockedEmail];
+export const printProblemEmail = defineEmail({
+  key: "print-problem",
+  name: "Print problem",
+  group: "Printers",
+  to: "You",
+  when: "When a print the site started fails, the printer reports an error, it stops making progress for 30 minutes, or the printer can't be reached for 15 minutes mid-print. Sent once per print for each kind of problem.",
+  vars: { title: "The print", printer: "The printer's name", detail: "What the printer said, or how long it's been stuck", percent: "How far it got, like 43%" },
+  variants: [
+    { id: "failed", label: "Failed" },
+    { id: "error", label: "Printer error" },
+    { id: "stuck", label: "Stuck" },
+    { id: "offline", label: "Can't reach the printer" },
+  ],
+  fields: {
+    subject: { label: "Subject (failed)", default: "{title} failed on the {printer}" },
+    heading: { label: "Heading (failed)", default: "The print failed" },
+    body: { label: "Body (failed)", default: "{title} stopped at {percent} on the {printer}. {detail}\n\nClear the plate and check the nozzle, then start it again from Print now.", long: true },
+    subjectError: { label: "Subject (printer error)", default: "The {printer} needs you: {title}" },
+    headingError: { label: "Heading (printer error)", default: "The printer reported a problem" },
+    bodyError: { label: "Body (printer error)", default: "{title} is at {percent} and the {printer} says: {detail}\n\nIt's usually paused waiting for you. Fix it on the printer, then press Resume on Print now or on the printer.", long: true },
+    subjectStuck: { label: "Subject (stuck)", default: "{title} looks stuck on the {printer}" },
+    headingStuck: { label: "Heading (stuck)", default: "No progress for a while" },
+    bodyStuck: { label: "Body (stuck)", default: "{title} has been at {percent} for {detail}. It might be clogged, tangled or waiting on something. Have a look at the camera on Print now.", long: true },
+    subjectOffline: { label: "Subject (can't reach it)", default: "Can't reach the {printer} during {title}" },
+    headingOffline: { label: "Heading (can't reach it)", default: "The printer went quiet" },
+    bodyOffline: { label: "Body (can't reach it)", default: "The site hasn't heard from the {printer} for {detail} while {title} was printing (last seen at {percent}). It may still be printing fine; check the printer and its Wi-Fi.", long: true },
+    button: { label: "Button", default: "Open Print now" },
+  },
+});
+
+export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail];

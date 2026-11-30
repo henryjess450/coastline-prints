@@ -39,6 +39,8 @@ export type PrinterLive = {
   slots: AmsSlot[];
   /** The slot loaded in the nozzle right now, if any. */
   loaded: number | null;
+  /** The printer's own error code while printing, like "0700-2000" (null when fine). */
+  printError: string | null;
   error: string | null;
   updatedAt: number;
 };
@@ -113,7 +115,7 @@ const hex = (c: unknown) => (typeof c === "string" && c.length >= 6 && !/^0{8}$/
 /** The latest status (connects on first use). Waits up to `waitMs` for the first report. */
 export async function printerLive(printerId: string, waitMs = 2500): Promise<PrinterLive> {
   const conn = connect(printerId);
-  if (!conn) return { configured: false, online: false, state: "", percent: 0, remainingMin: 0, job: "", slots: [], loaded: null, error: null, updatedAt: 0 };
+  if (!conn) return { configured: false, online: false, state: "", percent: 0, remainingMin: 0, job: "", slots: [], loaded: null, printError: null, error: null, updatedAt: 0 };
   const until = Date.now() + waitMs;
   while (!conn.lastMsg && Date.now() < until && !conn.error) await new Promise((r) => setTimeout(r, 150));
   const r = conn.report as {
@@ -121,6 +123,7 @@ export async function printerLive(printerId: string, waitMs = 2500): Promise<Pri
     mc_percent?: number;
     mc_remaining_time?: number;
     subtask_name?: string;
+    print_error?: number;
     ams?: { ams?: { id: string; tray?: { id: string; tray_type?: string; tray_color?: string; tray_sub_brands?: string; remain?: number }[] }[]; tray_now?: string };
     vt_tray?: { tray_type?: string; tray_color?: string; tray_sub_brands?: string };
   };
@@ -144,6 +147,7 @@ export async function printerLive(printerId: string, waitMs = 2500): Promise<Pri
     job: r.subtask_name ?? "",
     slots: slots.sort((a, b) => a.index - b.index),
     loaded: Number.isFinite(now) && now !== 255 ? now : null,
+    printError: r.print_error ? r.print_error.toString(16).toUpperCase().padStart(8, "0").replace(/^(.{4})/, "$1-") : null,
     error: conn.client.connected ? null : conn.error,
     updatedAt: conn.lastMsg,
   };
@@ -245,4 +249,43 @@ export async function controlPrinter(printerId: string, command: "pause" | "resu
   const conn = connect(printerId);
   if (!s || !conn?.client.connected) throw new Error("The printer is offline.");
   publish(conn, s.serial, { print: { sequence_id: String(conn.seq++), command, param: "" } });
+}
+
+/** Generic filament profiles the printer knows, with the nozzle range it shows for each. */
+export const AMS_MATERIALS: Record<string, { idx: string; min: number; max: number }> = {
+  PLA: { idx: "GFL99", min: 190, max: 230 },
+  PETG: { idx: "GFG99", min: 220, max: 260 },
+  "PLA-CF": { idx: "GFL98", min: 210, max: 240 },
+  TPU: { idx: "GFU99", min: 200, max: 250 },
+  ABS: { idx: "GFB99", min: 240, max: 270 },
+  ASA: { idx: "GFB98", min: 240, max: 270 },
+};
+
+/**
+ * Tells the printer what's in an AMS slot (material + colour), same as editing
+ * the slot on the printer's screen. `index` is AmsSlot.index (254 = side spool).
+ */
+export async function setAmsSlot(printerId: string, opts: { index: number; type: string; color: string }) {
+  const s = bambuSettings(printerId);
+  const conn = connect(printerId);
+  if (!s || !conn?.client.connected) throw new Error("The printer is offline.");
+  const m = AMS_MATERIALS[opts.type];
+  if (!m) throw new Error(`Unknown material ${opts.type}.`);
+  if (!/^#[0-9a-f]{6}$/i.test(opts.color)) throw new Error("Pick a colour.");
+  const side = opts.index === 254;
+  publish(conn, s.serial, {
+    print: {
+      sequence_id: String(conn.seq++),
+      command: "ams_filament_setting",
+      ams_id: side ? 255 : Math.floor(opts.index / 4),
+      tray_id: side ? 254 : opts.index % 4,
+      tray_info_idx: m.idx,
+      tray_color: `${opts.color.slice(1).toUpperCase()}FF`,
+      nozzle_temp_min: m.min,
+      nozzle_temp_max: m.max,
+      tray_type: opts.type,
+    },
+  });
+  // Ask for a fresh report so the dashboard shows the change straight away.
+  publish(conn, s.serial, { pushing: { sequence_id: String(conn.seq++), command: "pushall", version: 1, push_target: 1 } });
 }

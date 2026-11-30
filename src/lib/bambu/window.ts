@@ -2,7 +2,8 @@ import { onDemand } from "@config/printers";
 import { pickup } from "@config/pickup";
 
 /*
- * The print window: a job may start no earlier than `earliestStart` and must
+ * The print window: a job may start no earlier than `earliestStart` (or
+ * `weekendStart` on Saturday and Sunday) and must
  * finish by `mustEndBy` (shop time). Pure functions, so they're easy to test.
  */
 
@@ -47,21 +48,31 @@ export type WindowCheck =
   /** Longer than a whole day's window: never fits. */
   | { ok: false; reason: "too-long"; cutoff: Date };
 
-export function checkWindow(printSeconds: number, now = new Date(), rules = onDemand): WindowCheck {
+type Rules = { mustEndBy: string; earliestStart: string; weekendStart?: string; bufferMin: number };
+
+/** The earliest start on a shop date: weekdays use `earliestStart`, Saturday and Sunday `weekendStart`. */
+export function earliestOn(date: string, rules: Rules = onDemand) {
+  const day = new Date(`${date}T12:00:00Z`).getUTCDay();
+  return (day === 0 || day === 6) && rules.weekendStart ? rules.weekendStart : rules.earliestStart;
+}
+
+export function checkWindow(printSeconds: number, now = new Date(), rules: Rules = onDemand): WindowCheck {
   const runMs = (printSeconds + rules.bufferMin * 60) * 1000;
   const { date, minutes } = shopClock(now);
   const cutoff = shopTime(date, rules.mustEndBy);
-  const dayLength = (toMin(rules.mustEndBy) - toMin(rules.earliestStart)) * 60_000;
-  if (runMs > dayLength) return { ok: false, reason: "too-long", cutoff };
-  if (minutes < toMin(rules.earliestStart)) {
-    const startAt = shopTime(date, rules.earliestStart);
-    return { ok: false, reason: "too-early", startAt, endsAt: new Date(startAt.getTime() + runMs), cutoff };
+  const dayLength = (d: string) => (toMin(rules.mustEndBy) - toMin(earliestOn(d, rules))) * 60_000;
+  // Too long for even the longest day (a weekday).
+  if (runMs > (toMin(rules.mustEndBy) - toMin(rules.earliestStart)) * 60_000) return { ok: false, reason: "too-long", cutoff };
+  const early = minutes < toMin(earliestOn(date, rules));
+  if (!early) {
+    const endsAt = new Date(now.getTime() + runMs);
+    if (endsAt <= cutoff) return { ok: true, endsAt };
   }
-  const endsAt = new Date(now.getTime() + runMs);
-  if (endsAt <= cutoff) return { ok: true, endsAt };
-  const tomorrow = nextDate(date);
-  const startAt = shopTime(tomorrow, rules.earliestStart);
-  return { ok: false, reason: "too-late", startAt, endsAt: new Date(startAt.getTime() + runMs), cutoff: shopTime(tomorrow, rules.mustEndBy) };
+  // The first morning (today if it's still early, else from tomorrow) with a long enough day.
+  let d = early ? date : nextDate(date);
+  for (let i = 0; i < 7 && runMs > dayLength(d); i++) d = nextDate(d);
+  const startAt = shopTime(d, earliestOn(d, rules));
+  return { ok: false, reason: early && d === date ? "too-early" : "too-late", startAt, endsAt: new Date(startAt.getTime() + runMs), cutoff: shopTime(d, rules.mustEndBy) };
 }
 
 /** "9:15 pm" */
