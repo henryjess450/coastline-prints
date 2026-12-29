@@ -800,7 +800,7 @@ model MachineJob {
   printerId   String
   /// What it is, for lists and the printer screen: "CP-1234 dragon.stl".
   title       String
-  /// "order" (prepared from a paid order) or "upload" (the owner's own file).
+  /// "order" (prepared from a paid order), "upload" (the owner's own file) or "luca" (from /luca).
   source      String
   orderId     String?
   orderItemId String?

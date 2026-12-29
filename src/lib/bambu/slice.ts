@@ -26,7 +26,7 @@ export function slicerReady() {
 
 const pick = (dir: string, ...names: string[]) => names.map((n) => path.join(dir, n)).find((p) => existsSync(p));
 
-type Item = { fileName: string; quantity: number; unitFactor: number; scaleX: number; scaleY: number; scaleZ: number; orientation: number; material: string; quality: string };
+type Item = { fileName: string; quantity: number; unitFactor: number; scaleX: number; scaleY: number; scaleZ: number; orientation: number; material: string; quality: string; supports?: boolean };
 
 /** Slices one order line (all its copies on one plate) and returns the .gcode.3mf bytes. */
 export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Array> {
@@ -44,12 +44,18 @@ export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Arr
     const input = path.join(work, "model.stl");
     await writeFile(input, placedStl(parsed.positions, item));
     const out = path.join(work, "plate.gcode.3mf");
+    let settings = process_;
+    if (item.supports) {
+      // The presets leave supports off; this one print wants them.
+      settings = path.join(work, "process.json");
+      await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(process_, "utf8")), enable_support: "1" }));
+    }
     const copies = Array.from({ length: Math.max(1, item.quantity) }, () => input);
     await run(
       process.env.SLICER_PATH!,
       // --export-3mf is a name inside --outputdir. Orca writes logs and settings to the working
       // folder and HOME, so both point at the scratch folder (the app's own folders are read-only).
-      ["--arrange", "1", "--orient", "0", "--slice", "1", "--load-settings", `${machine};${process_}`, "--load-filaments", filament, "--outputdir", work, "--export-3mf", path.basename(out), ...copies],
+      ["--arrange", "1", "--orient", "0", "--slice", "1", "--load-settings", `${machine};${settings}`, "--load-filaments", filament, "--outputdir", work, "--export-3mf", path.basename(out), ...copies],
       { timeout: 10 * 60_000, maxBuffer: 20 * 1024 * 1024, cwd: work, env: { ...process.env, HOME: work, XDG_RUNTIME_DIR: work } },
     ).catch((err: Error & { stderr?: string }) => {
       throw new Error(`The slicer stopped: ${(err.stderr || err.message).trim().split("\n").slice(-3).join(" ")}`.slice(0, 500));

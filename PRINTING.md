@@ -108,3 +108,22 @@ or ones you want to redo). Prints it already has are left alone.
 - Customers get one "on the print bed" email when their order starts (skipped
   for orders under 45 minutes) and one "printed" email when every print in it is
   done (held until 8 am overnight). Edit the wording in Admin > Emails.
+
+## Luca's page
+
+`/luca` is a private page (nothing links to it) where Luca sees what's in the AMS and
+starts a print. Set it up in Admin > Print now, at the bottom:
+
+- **Password:** until it's set, nobody can get in. A new one logs him out everywhere.
+- **MakerWorld login:** MakerWorld only gives files to someone logged in, so its links
+  need your account's `token` cookie (the card says where to find it). It's checked when you
+  save it. It runs out after a while; the page says so when it does. This uses the same
+  address Bambu's own apps use, not an official API, so it could change.
+
+He pastes a link or adds a file (STL, 3MF or a zip of them), OrcaSlicer slices it for
+the picked spool's material, and he sees the time before pressing print. Links that work:
+MakerWorld, GitHub, Dropbox, and any link straight to a file. Printables, Thingiverse, Thangs,
+Cults3D and MyMiniFactory only let people download, so he adds the file himself.
+
+His prints wait in the same line as everything else: orders go first, the plate has to be
+clear, and they end by the cutoff. One colour per print. Projects with several plates ask which one.

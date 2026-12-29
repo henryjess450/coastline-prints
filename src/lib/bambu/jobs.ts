@@ -20,7 +20,8 @@ import { checkWindow, whenLabel } from "./window";
  * Prints sent to a networked printer. Each one is a MachineJob:
  *   order paid → PREPARING (slicing) → ASK (emailed you) → you pick filament and say yes
  *   → WAITING (until the printer is free and it can end by the cutoff) → STARTING → PRINTING → DONE
- * Your own uploads skip the email: READY → Go.
+ * Your own uploads skip the email: READY → Go. Luca's (from /luca, see src/lib/luca) do too,
+ * but they always keep to the cutoff and the clear-plate check.
  */
 
 export type JobFilament = SlicedPlate["filaments"][number];
@@ -45,7 +46,7 @@ export const approvalUrl = (jobId: string, slot?: number) => `${appUrl()}/print/
 const fileKeyFor = (jobId: string) => `machine-jobs/${jobId}.gcode.3mf`;
 
 /** Stores a sliced file on a job and reads its time and filaments. */
-async function attachFile(jobId: string, bytes: Uint8Array, plate?: number) {
+export async function attachFile(jobId: string, bytes: Uint8Array, plate?: number) {
   const { plates } = readSliced(bytes);
   const p = plates.find((x) => x.index === plate) ?? plates[0];
   await getStorage().put(fileKeyFor(jobId), bytes);
@@ -64,7 +65,7 @@ export async function createUploadJob(printerId: string, fileName: string, bytes
 export async function replaceJobFile(jobId: string, bytes: Uint8Array) {
   const job = await db.machineJob.findUnique({ where: { id: jobId } });
   if (!job || !["NEEDS_FILE", "ASK", "READY"].includes(job.status)) throw new Error("That print can't take a new file now.");
-  return db.machineJob.update({ where: { id: jobId }, data: { ...(await attachFile(jobId, bytes)), status: job.source === "upload" ? "READY" : "ASK", error: null } });
+  return db.machineJob.update({ where: { id: jobId }, data: { ...(await attachFile(jobId, bytes)), status: job.source === "order" ? "ASK" : "READY", error: null } });
 }
 
 /** Orders "Start 3D print" works on: anything not finished yet. */
@@ -278,7 +279,7 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
     if (!job || job.status !== "WAITING" || !job.fileKey) return "later";
     if (job.startAfter && job.startAfter > new Date()) return "later";
     if (await isOutOfService(job.printerId)) return "later";
-    if (!opts.anyTime && job.source === "order") {
+    if (!opts.anyTime && job.source !== "upload") {
       const w = checkWindow(job.printSeconds ?? 0);
       if (!w.ok) {
         // Missed tonight's window while waiting: try again tomorrow morning.
@@ -401,6 +402,8 @@ export async function machineTick() {
   if (onDemand.autoPrepare) await prepareOrderJobs().catch((err) => logError("machine:prepare", err));
   if (onDemand.autoPrepare) await prepareShopJobs().catch((err) => logError("machine:prepare-shop", err));
   const waiting = await db.machineJob.findMany({ where: { status: "WAITING" }, orderBy: { approvedAt: "asc" } });
+  // Paid orders and your own files go ahead of Luca's prints.
+  waiting.sort((a, b) => Number(a.source === "luca") - Number(b.source === "luca"));
   for (const j of waiting) {
     const r = await tryStart(j.id, { anyTime: j.source === "upload" });
     if (r === "started") break;

@@ -288,7 +288,8 @@ export function decodePaint(code: string, a: V3, b: V3, c: V3, leaf: (a: V3, b: 
   node([a, b, c], 0);
 }
 
-export function parse3mf(bytes: Uint8Array): Parsed3mf {
+/** `plate` picks one plate (from 1) of a project with several. */
+export function parse3mf(bytes: Uint8Array, plate = 1): Parsed3mf {
   if (!isZip(bytes)) throw new ThreeMfError("This doesn't look like a 3MF file.");
   let total = 0;
   let files: Record<string, Uint8Array>;
@@ -323,11 +324,12 @@ export function parse3mf(bytes: Uint8Array): Parsed3mf {
   const notes: string[] = [];
   let chosen = items;
   if (settings.plates.length > 1) {
-    const first = new Set(settings.plates[0]);
+    const first = new Set(settings.plates[plate - 1] ?? []);
     const onFirst = items.filter((i) => first.has(i.id));
+    if (!onFirst.length && plate !== 1) throw new ThreeMfError(`There is nothing on plate ${plate} of this project.`);
     if (onFirst.length) {
       chosen = onFirst;
-      notes.push(`This project has ${settings.plates.length} plates. Only plate 1 is used; upload the others as separate files.`);
+      notes.push(`This project has ${settings.plates.length} plates. Only plate ${plate} is used; upload the others as separate files.`);
     }
   }
 
