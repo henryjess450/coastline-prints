@@ -66,3 +66,17 @@
 .asked small { color: var(--dim); font-size: 13px; }
 .askColours { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
 .using { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+.look { margin: 4px 0 16px; }
+.look > div { height: min(300px, 44vh); border-radius: 14px; background: radial-gradient(circle at 50% 42%, #3a3050, #191322 72%); overflow: hidden; display: grid; place-items: center; cursor: grab; }
+.look > div:active { cursor: grabbing; }
+.look figcaption { color: var(--dim); font-size: 14px; margin-top: 8px; }
+.saveRow { display: flex; gap: 10px; margin-bottom: 12px; }
+.saveRow input { flex: 1; min-width: 0; }
+.wishes { display: grid; gap: 10px; }
+.wish { display: flex; align-items: center; gap: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 14px 10px 10px; }
+.wish :is(img, .noPhoto) { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--line); flex: none; }
+.wishName { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wishName a { font-weight: 600; }
+.wishName a:hover { text-decoration: underline; }
+.wishName small { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; color: var(--dim); font-size: 13px; }
+.wishName small button { font-size: 13px; }

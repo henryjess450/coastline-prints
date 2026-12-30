@@ -104,6 +104,31 @@ async function fromMakerworld(ids: { design: string; profile: string | null }, t
   return { ...file, photo: await cover, swapped };
 }
 
+/** What a link is, for the list of saved ones: its name, and a photo when MakerWorld has one. */
+export async function aboutLink(raw: string, get: Get = fetchPublic): Promise<{ link: string; title: string; photo: Uint8Array | null }> {
+  const text = raw.trim();
+  if (!text) throw new LinkError("Paste a link first.");
+  const url = checkUrl(/^https?:\/\//i.test(text) ? text.replace(/^http:/i, "https:") : `https://${text}`);
+  const link = url.toString();
+  const mw = makerworldIds(url);
+  if (mw) {
+    const r = await get(`${MW}/design/${mw.design}`, { maxBytes: 20_000_000, timeoutMs: 20_000 });
+    const d = r.status === 200 ? (jsonOf(r) as { title?: string; coverUrl?: string } | null) : null;
+    if (!d) throw new LinkError("MakerWorld couldn't find that model.");
+    const photo = d.coverUrl ? await get(d.coverUrl, { maxBytes: 15_000_000, timeoutMs: 15_000 }).then((c) => (c.status === 200 ? c.body : null), () => null) : null;
+    return { link, title: (d.title || "MakerWorld model").slice(0, 100), photo };
+  }
+  // "…/model/3161-3d-benchy" → "3d benchy"
+  let last = url.pathname.split("/").filter(Boolean).pop() ?? "";
+  try {
+    last = decodeURIComponent(last);
+  } catch {
+    /* as it is */
+  }
+  const title = last.replace(/\.(stl|3mf|zip)$/i, "").replace(/^(thing:)?\d+-?/, "").replace(/[-_+]+/g, " ").trim();
+  return { link, title: (title ? title[0].toUpperCase() + title.slice(1) : url.hostname.replace(/^www\./, "")).slice(0, 100), photo: null };
+}
+
 /** Is this token still good? Used when you save it. */
 export async function testMakerworldToken(token: string, get: Get = fetchPublic) {
   await profileFile(109644, token, get); // Bambu's own Benchy

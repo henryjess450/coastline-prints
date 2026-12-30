@@ -11,7 +11,7 @@ vi.mock("@/lib/bambu/printer", () => ({
   removeFromPrinter: async () => 0,
   startOnPrinter: async (_id: string, opts: unknown) => void fake.started.push(opts),
 }));
-vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
+vi.mock("@/lib/bambu/camera", () => ({ snapshot: async () => Buffer.from([0xff, 0xd8, 9]), checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
 
 const { db } = await import("@/lib/db");
 const { approveJob, createUploadJob, machineTick, sayPlateClear, scheduleWaiting, startWaitingNow } = await import("@/lib/bambu/jobs");

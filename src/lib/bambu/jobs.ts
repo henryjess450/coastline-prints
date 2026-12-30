@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { appUrl } from "@/lib/email/data";
 import { isOutOfService } from "@/lib/printers/service";
 import { getStorage } from "@/lib/storage";
-import { checkPlate } from "./camera";
+import { checkPlate, snapshot } from "./camera";
 import { notifyPrintFinished, notifyPrintStarted } from "./notify";
 import { brandPrintFile, screenTitle, screenName } from "./screen";
 import { isLightLabOrder } from "@/lib/shop/brand";
@@ -451,6 +451,15 @@ export async function sayPlateClear(printerId: string): Promise<{ ok: true; mess
   return started ? { ok: true, message: `Started ${started}.`, saved: false } : { ok: true, message: "Saved. The next print goes by itself.", saved: true };
 }
 
+export const finishedPhotoKey = (jobId: string) => `finished-photos/${jobId}.jpg`;
+
+/** Tells whoever sent it from their print page that it's done, with a photo while it's still on the plate. */
+async function finishedEmail(job: { id: string; printerId: string }, onPlate: boolean) {
+  const photo = onPlate ? await Promise.resolve().then(() => snapshot(job.printerId)).catch(() => null) : null;
+  if (photo) await getStorage().put(finishedPhotoKey(job.id), new Uint8Array(photo));
+  await db.outboxJob.create({ data: { kind: "email", template: "print-finished", payload: JSON.stringify({ orderId: "", jobId: job.id }), dedupeKey: `print-finished:${job.id}` } });
+}
+
 /** Every minute: prepare new orders, start waiting jobs, notice finished ones. */
 export async function machineTick() {
   if (onDemand.autoPrepare) await prepareOrderJobs().catch((err) => logError("machine:prepare", err));
@@ -476,6 +485,7 @@ export async function machineTick() {
     if (live.state === "FINISH" || live.state === "IDLE") {
       await db.machineJob.update({ where: { id: j.id }, data: { status: "DONE", finishedAt: new Date() } });
       await pushOwner({ title: "Print finished", body: `${j.title}. Take it off, then press "The plate is clear".`, url: PRINT_NOW, tag: `print-${j.id}` }, `push:done:${j.id}`);
+      if (j.pageId) await finishedEmail(j, live.state === "FINISH").catch((err) => logError("machine:email-done", err));
       if (j.orderId) await notifyPrintFinished(j.orderId).catch((err) => logError("machine:notify-done", err));
     } else if (live.state === "FAILED") {
       const why = live.printError ? `The printer stopped it (error ${live.printError}).` : "The printer stopped the print.";

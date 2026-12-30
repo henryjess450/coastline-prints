@@ -1,4 +1,4 @@
-import { Link, Section, Text } from "@react-email/components";
+import { Img, Link, Section, Text } from "@react-email/components";
 import type { Copy } from "@/lib/email/copy/types";
 import type { plateBlockedEmail, printApprovalEmail } from "@/lib/email/copy/defs/printers";
 import { colors, EmailLayout, H1, Label, Paras, PillButton } from "./components/Layout";
@@ -80,11 +80,12 @@ export function PlateBlocked({ adminHref, copy }: { adminHref: string; copy: Cop
 }
 
 /** A print failed, errored, stalled or the printer went quiet. */
-export function PrintProblem({ adminHref, heading, body, subject, button, footerNote = "On-demand printing. Only sent to you." }: { adminHref: string; heading: string; body: string; subject: string; button: string; footerNote?: string }) {
+export function PrintProblem({ adminHref, heading, body, subject, button, footerNote = "On-demand printing. Only sent to you.", photo }: { /** Describes the attached photo (cid "finished"), if there is one. */ photo?: string; adminHref: string; heading: string; body: string; subject: string; button: string; footerNote?: string }) {
   return (
     <EmailLayout preview={subject} footerNote={footerNote}>
       <H1>{heading}</H1>
       <Paras muted text={body} />
+      {photo && <Img src="cid:finished" alt={photo} width={525} style={{ display: "block", width: "100%", maxWidth: 525, height: "auto", borderRadius: 16, margin: "8px 0 14px" }} />}
       <Section style={{ marginTop: 8 }}>
         <PillButton href={adminHref}>{button}</PillButton>
       </Section>

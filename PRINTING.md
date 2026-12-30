@@ -53,6 +53,9 @@ something.
 
 - **Asking for a colour.** people can ask for a colour that isn't in the AMS (3 open at a time). You get a notification on Print now. Once that colour is set on a spool in the AMS, the request goes away by itself on both pages and they get an email (or press It's in the AMS).
 - **The line.** With two or more prints waiting, Up next on Print now has buttons to move them. New paid orders and your own files still join ahead of print pages, after the ones already in line.
+- **Finished email.** When a print from a print page is done, its owner gets an email with a photo from the camera, taken within about a minute, before the plate is cleared.
+- **Saved links.** People can save links to print another day, even while the printer is off (60 each).
+- **3D preview.** "See it in 3D first" turns the model in the chosen spool's colour and gives its size; models with several colours always show it, in the spools picked for them.
 - **Finish times.** Prints in line show when they should be done, on their page, the status page and Up next. It counts the slicer's time, 10 minutes of warm-up, 10 minutes to clear the plate between prints, and the time rules. Nothing shows while the printer is off or a print is waiting for the plate.
 - **Multicolour first.** When a MakerWorld listing has a multicolour version, or a zip has a multicolour 3MF, print pages use that one and offer the usual version or the other files. A link to a version that isn't the listing's default is left alone.
 

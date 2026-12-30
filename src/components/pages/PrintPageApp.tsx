@@ -1,8 +1,10 @@
 "use client";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { colorDistance } from "@/lib/model/colors";
 import type { FileColour, Instead, PageStatus } from "@/lib/pages/prints";
+import type { PreviewMesh } from "@/lib/pages/mesh";
 import type { RunView } from "@/lib/pages/runs";
 import { AskColour } from "./AskColour";
 import { PrintLoader } from "./PrintLoader";
@@ -10,9 +12,11 @@ import { PrintWatch } from "./PrintWatch";
 import s from "./print-page.module.css";
 import w from "./print-watch.module.css";
 
+const SpinModel = dynamic(() => import("./SpinModel"), { ssr: false, loading: () => <p className={s.status}>Getting it ready…</p> });
+
 type Slot = PageStatus["slots"][number];
 type Job = PageStatus["jobs"][number];
-type Reply = { error?: string; jobId?: string; choose?: "file" | "plate" | "colours"; options?: (string | number)[] | FileColour[]; sentTo?: string; instead?: Instead };
+type Reply = { error?: string; jobId?: string; choose?: "file" | "plate" | "colours" | "look"; mesh?: PreviewMesh; options?: (string | number)[] | FileColour[]; sentTo?: string; instead?: Instead };
 
 /** Where this page's API is: "/api/for/<slug>". */
 const Api = createContext("");
@@ -111,6 +115,8 @@ function Spool({ color }: { color: string | null }) {
 
 function Printer({ name }: { name: string }) {
   const api = useContext(Api);
+  // A saved link they pressed Print on; `key` starts the form over with it.
+  const [wish, setWish] = useState<{ link: string; key: number }>({ link: "", key: 0 });
   const [st, setSt] = useState<PageStatus | null>(null);
   const [lost, setLost] = useState(false);
   const [slot, setSlot] = useState<number | null>(null);
@@ -231,11 +237,27 @@ function Printer({ name }: { name: string }) {
             ))}
           </div>
           {ask}
-          <NewPrint slot={picked} slots={st.slots} over={st.usage.over} begin={begin} onAdded={load} />
+          <NewPrint key={wish.key} first={wish.link} slot={picked} slots={st.slots} over={st.usage.over} begin={begin} onAdded={load} />
         </>
       )}
 
       {!!st && !st.slots.length && ask}
+
+      {st && (
+        <Wishes
+          wishes={st.wishes}
+          canAdd={!st.slots.length}
+          onChange={load}
+          onPrint={
+            st.slots.length
+              ? (link) => {
+                  setWish((was) => ({ link, key: was.key + 1 }));
+                  document.getElementById("colours")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+                }
+              : undefined
+          }
+        />
+      )}
 
       {!!st?.jobs.length && (
         <>
@@ -324,8 +346,92 @@ function Used({ u }: { u: PageStatus["usage"] }) {
   );
 }
 
+type Wish = PageStatus["wishes"][number];
+
+/** Links saved for later. The form only shows while the printer's off: otherwise you save from the box you'd print from. */
+export function Wishes({ wishes, canAdd, onPrint, onChange }: { wishes: Wish[]; canAdd: boolean; onPrint?: (link: string) => void; onChange: () => Promise<void> }) {
+  const api = useContext(Api);
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const act = async (body: unknown) => {
+    setBusy(true);
+    const r = await post(`${api}/wish`, body);
+    await onChange();
+    setBusy(false);
+    setError(r.error ?? "");
+    return !r.error;
+  };
+  if (!wishes.length && !canAdd) return null;
+  return (
+    <>
+      <h2>Saved for later</h2>
+      {canAdd && (
+        <form
+          className={s.saveRow}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await act({ link })) setLink("");
+          }}
+        >
+          <input className={s.input} aria-label="Link to save" placeholder="Paste a link to print another day" inputMode="url" autoCapitalize="off" autoCorrect="off" value={link} onChange={(e) => setLink(e.target.value)} />
+          <button className={s.go} disabled={busy || !link.trim()}>
+            Save
+          </button>
+        </form>
+      )}
+      {!!wishes.length && (
+        <ul className={s.wishes}>
+          {wishes.map((x) => (
+            <li key={x.id} className={s.wish}>
+              {/* eslint-disable-next-line @next/next/no-img-element -- private, already small */}
+              {x.photo ? <img src={`${api}/wish?id=${x.id}`} alt="" loading="lazy" /> : <span className={s.noPhoto} aria-hidden />}
+              <span className={s.wishName}>
+                <a href={x.link} target="_blank" rel="noreferrer">
+                  {x.title}
+                </a>
+                <small>
+                  {x.site}
+                  <button type="button" className={s.quiet} disabled={busy} aria-label={`Remove ${x.title}`} onClick={() => act({ remove: x.id })}>
+                    Remove
+                  </button>
+                </small>
+              </span>
+              {onPrint && (
+                <button type="button" className={s.pick} onClick={() => onPrint(x.link)}>
+                  Print
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className={s.err}>
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The model turning in its colours, and how big it comes out. */
+export function Look({ mesh, colours, fallback, scale }: { mesh: PreviewMesh; colours: Record<number, string>; fallback: string; scale: number }) {
+  const cm = mesh.mm.map((x) => ((x * (scale || 0)) / 1000).toFixed(1));
+  return (
+    <figure className={s.look}>
+      <div>
+        <SpinModel mesh={mesh} colours={colours} fallback={fallback} />
+      </div>
+      <figcaption>
+        {cm[0]} × {cm[1]} × {cm[2]} cm. Drag to turn it.
+      </figcaption>
+    </figure>
+  );
+}
+
 /** Each colour in the model, with the spools it can print in. Starts on the closest match. */
-export function MatchColours({ colours, slots, slot, busy, onPrint }: { colours: FileColour[]; slots: Slot[]; slot: Slot; busy: boolean; onPrint: (colours: string) => void }) {
+export function MatchColours({ colours, slots, slot, busy, mesh, scale = 100, onPrint }: { mesh?: PreviewMesh; scale?: number; colours: FileColour[]; slots: Slot[]; slot: Slot; busy: boolean; onPrint: (colours: string) => void }) {
   // One kind of plastic per print: PLA and PETG don't stick to each other.
   const spools = slots.filter((x) => x.usable && x.material === slot.material);
   const closest = (hex: string | null) => (hex ? [...spools].sort((a, b) => colorDistance(a.color ?? "#888888", hex) - colorDistance(b.color ?? "#888888", hex))[0] : slot).index;
@@ -336,6 +442,7 @@ export function MatchColours({ colours, slots, slot, busy, onPrint }: { colours:
     <div style={{ marginTop: 20 }} role="group" aria-label="Match the colours">
       <h3 className={s.matchTitle}>This one has {colours.length} colours</h3>
       <p className={s.status}>Pick a spool for each. They start on the closest match.</p>
+      {mesh && <Look mesh={mesh} scale={scale} fallback={slot.color ?? "#888888"} colours={Object.fromEntries(picks.map((p) => [p.n, p.spool?.color ?? "#888888"]))} />}
       <div className={s.match}>
         {colours.map((c) => (
           <div key={c.n} className={s.matchRow}>
@@ -379,16 +486,18 @@ export function UsingMulti({ using, other, busy, onOther }: { using: string; oth
   );
 }
 
-function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; slots: Slot[]; over: string | null; begin: Begin; onAdded: () => Promise<void> }) {
+function NewPrint({ first, slot, slots, over, begin, onAdded }: { first: string; slot: Slot | null; slots: Slot[]; over: string | null; begin: Begin; onAdded: () => Promise<void> }) {
   const api = useContext(Api);
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState(first);
   const [file, setFile] = useState<File | null>(null);
   const [scale, setScale] = useState("100");
   const [supports, setSupports] = useState("auto");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [ask, setAsk] = useState<{ kind: "file" | "plate"; options: (string | number)[]; pick?: string } | null>(null);
-  const [match, setMatch] = useState<{ colours: FileColour[]; pick?: string; plate?: string } | null>(null);
+  const [ask, setAsk] = useState<{ kind: "file" | "plate"; options: (string | number)[]; pick?: string; look?: boolean } | null>(null);
+  // The one they're looking at in 3D before printing it.
+  const [look, setLook] = useState<{ mesh: PreviewMesh; pick?: string; plate?: string } | null>(null);
+  const [match, setMatch] = useState<{ colours: FileColour[]; mesh?: PreviewMesh; pick?: string; plate?: string } | null>(null);
   // What it went with by itself (a multicolour version), and the version you picked over that.
   const [instead, setInstead] = useState<Instead | null>(null);
   const [version, setVersion] = useState("");
@@ -397,6 +506,7 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
   const forget = () => {
     setAsk(null);
     setMatch(null);
+    setLook(null);
     setInstead(null);
     setVersion("");
   };
@@ -409,7 +519,7 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
     setError("");
   };
 
-  const add = async (extra: { pick?: string; plate?: string; colours?: string; version?: string } = {}) => {
+  const add = async (extra: { pick?: string; plate?: string; colours?: string; version?: string; look?: "1" } = {}) => {
     if (!slot) return;
     const form = new FormData();
     if (file) form.set("file", file);
@@ -436,13 +546,30 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
     }
     if (r.choose === "colours") {
       setAsk(null);
-      return setMatch({ colours: r.options as FileColour[], pick: extra.pick, plate: extra.plate });
+      setLook(null);
+      return setMatch({ colours: r.options as FileColour[], mesh: r.mesh, pick: extra.pick, plate: extra.plate });
     }
     setMatch(null);
-    if (r.choose) return setAsk({ kind: r.choose, options: (r.options ?? []) as (string | number)[], pick: extra.pick });
+    setLook(null);
+    if (r.choose === "look") {
+      setAsk(null);
+      return setLook({ mesh: r.mesh!, pick: extra.pick, plate: extra.plate });
+    }
+    if (r.choose) return setAsk({ kind: r.choose, options: (r.options ?? []) as (string | number)[], pick: extra.pick, look: !!extra.look });
     forget();
     setLink("");
     setFile(null);
+    await onAdded();
+  };
+
+  const saveIt = async () => {
+    setBusy(true);
+    const r = await post(`${api}/wish`, { link });
+    setBusy(false);
+    setError(r.error ?? "");
+    if (r.error) return;
+    forget();
+    setLink("");
     await onAdded();
   };
 
@@ -453,7 +580,7 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
         className={s.card}
         onSubmit={(e) => {
           e.preventDefault();
-          void add();
+          void add({ pick: look?.pick, plate: look?.plate });
         }}
       >
         <input
@@ -506,24 +633,40 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
             </select>
           </label>
         </div>
+        {look && slot && <Look mesh={look.mesh} scale={Number(scale)} colours={{}} fallback={slot.color ?? "#888888"} />}
         {!match && <button className={`${s.go} ${s.wide}`} disabled={busy || !!over || !slot || (!file && !link.trim())}>
           {slot?.color && !over && <span className={s.dot} style={{ background: slot.color }} />}
           {over ? "No prints left" : slot ? `Print it in ${slot.name}` : "Pick a colour first"}
         </button>}
-        {instead && (match || ask) && (
+        {!match && (file || link.trim()) && (
+          <div className={s.row}>
+            {!look && slot && !over && (
+              <button type="button" className={s.quiet} disabled={busy} onClick={() => add({ look: "1" })}>
+                See it in 3D first
+              </button>
+            )}
+            {!file && (
+              <button type="button" className={s.quiet} disabled={busy} onClick={saveIt}>
+                Save it for later
+              </button>
+            )}
+          </div>
+        )}
+        {instead && (match || ask || look) && (
           <UsingMulti
             using={instead.using}
             other={instead.files ? "Choose another file" : "Use the usual version"}
             busy={busy}
             onOther={() => {
               setInstead(null);
-              if (!instead.files) return void add({ version: instead.version });
+              if (!instead.files) return void add({ version: instead.version, look: "1" });
               setMatch(null);
-              setAsk({ kind: "file", options: instead.files });
+              setLook(null);
+              setAsk({ kind: "file", options: instead.files, look: true });
             }}
           />
         )}
-        {match && slot && !over && <MatchColours key={`${version}${slot.material}${match.colours.map((c) => c.n)}`} colours={match.colours} slots={slots} slot={slot} busy={busy} onPrint={(colours) => add({ pick: match.pick, plate: match.plate, colours })} />}
+        {match && slot && !over && <MatchColours key={`${version}${slot.material}${match.colours.map((c) => c.n)}`} colours={match.colours} slots={slots} slot={slot} busy={busy} mesh={match.mesh} scale={Number(scale)} onPrint={(colours) => add({ pick: match.pick, plate: match.plate, colours })} />}
         {over && <p className={s.status}>{over}</p>}
         {error && (
           <p role="alert" className={s.err}>
@@ -535,7 +678,7 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
             <p>{ask.kind === "file" ? "There are a few models in there. Which one?" : "This one has a few plates. Which one?"}</p>
             <div className={s.picks}>
               {ask.options.map((o) => (
-                <button key={o} type="button" className={s.pick} disabled={busy} onClick={() => add(ask.kind === "file" ? { pick: String(o) } : { pick: ask.pick, plate: String(o) })}>
+                <button key={o} type="button" className={s.pick} disabled={busy} onClick={() => add({ ...(ask.kind === "file" ? { pick: String(o) } : { pick: ask.pick, plate: String(o) }), look: ask.look ? "1" : undefined })}>
                   {ask.kind === "file" ? String(o).split("/").pop() : `Plate ${o}`}
                 </button>
               ))}

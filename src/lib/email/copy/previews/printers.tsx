@@ -1,6 +1,7 @@
 import "server-only";
 import { renderApprovalEmail, renderPlateBlockedEmail, renderPrintProblemEmail, type ProblemKind } from "@/lib/bambu/approval-email";
-import { renderColourInEmail, renderWatchEmail } from "@/lib/pages/watch-email";
+import sharp from "sharp";
+import { renderColourInEmail, renderFinishedEmail, renderWatchEmail } from "@/lib/pages/watch-email";
 import type { EmailPreviews } from "./types";
 
 const slots = [
@@ -20,6 +21,10 @@ const PROBLEM: Record<ProblemKind, string> = {
 export const printerPreviews: EmailPreviews = {
   "print-watch": () => renderWatchEmail({ to: "sam@example.com", name: "Sam", title: "Articulated Dragon", url: "https://example.com/watch/sample" }),
   "print-started": () => renderWatchEmail({ to: "sam@example.com", name: "Sam", title: "Articulated Dragon", url: "https://example.com/watch/sample", started: true }),
+  "print-finished": async () => {
+    const bed = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><rect width="640" height="360" fill="#3a3640"/><path d="M120 320 L200 190 H440 L520 320 Z" fill="#6f6a78"/><path d="M262 262 h116 l-14 30 h-88 Z M296 226 h44 v36 h-44 Z" fill="#7b3fb8"/><text x="620" y="34" text-anchor="end" font-family="sans-serif" font-size="18" fill="#fff">sample photo</text></svg>`;
+    return renderFinishedEmail({ to: "sam@example.com", name: "Sam", title: "Benchy", url: "https://example.com/for/sam", photo: new Uint8Array(await sharp(Buffer.from(bed)).resize(1280).jpeg().toBuffer()) });
+  },
   "colour-in": () => renderColourInEmail({ to: "sam@example.com", name: "Sam", colour: "Dark Blue PLA", url: "https://example.com/for/sam" }),
   "print-problem": (v) => {
     const kind = (v && v in PROBLEM ? v : "failed") as ProblemKind;

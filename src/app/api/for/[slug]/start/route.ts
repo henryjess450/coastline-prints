@@ -41,7 +41,7 @@ function readColours(text: string): PrepareOpts["colours"] | null {
 export async function POST(req: Request, { params }: { params: Promise<{ slug: string }> }) {
   const page = await requestPage(req, (await params).slug);
   if (!page) return apiError(401, "Log in again.");
-  if (!rateLimit(`page-model:${page.id}`, 40, 60 * 60_000).ok) return apiError(429, "That's a lot of models. Try again in an hour.");
+  if (!rateLimit(`page-model:${page.id}`, 80, 60 * 60_000).ok) return apiError(429, "That's a lot of models. Try again in an hour.");
   if (Number(req.headers.get("content-length") ?? 0) > MAX + 100_000) return apiError(400, "That file is over 100 MB.");
   try {
     const form = await req.formData();
@@ -61,7 +61,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     if (model.bytes.byteLength > MAX) return apiError(400, "That file is over 100 MB.");
     report("download", 1);
     const supports = text("supports");
-    return Response.json(await prepare(page, model, { slot, color: text("color") || null, scale, plate, pick: text("pick") || undefined, colours, supports: supports === "on" ? true : supports === "off" ? false : null }, report));
+    return Response.json(await prepare(page, model, { look: text("look") === "1", slot, color: text("color") || null, scale, plate, pick: text("pick") || undefined, colours, supports: supports === "on" ? true : supports === "off" ? false : null }, report));
   } catch (err) {
     if (err instanceof PageError || err instanceof LinkError) return apiError(400, err.message);
     logError("page:start", err);

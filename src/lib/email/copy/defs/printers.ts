@@ -130,4 +130,19 @@ export const colourInEmail = defineEmail({
   },
 });
 
-export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail, printStartedEmail, colourInEmail];
+export const printFinishedEmail = defineEmail({
+  key: "print-finished",
+  name: "Print finished",
+  group: "Printers",
+  to: "Whoever the print page is for",
+  when: "When a print from their print page finishes, with a photo from the printer's camera. Goes to the address in Admin > Print pages, once per print.",
+  vars: { name: "Who the page is for", title: "The print" },
+  fields: {
+    subject: { label: "Subject", default: "{title} is done!" },
+    heading: { label: "Heading", default: "It's done, {name}!" },
+    body: { label: "Body", default: "{title} just finished printing.", long: true },
+    button: { label: "Button", default: "Print something else" },
+  },
+});
+
+export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail, printStartedEmail, printFinishedEmail, colourInEmail];

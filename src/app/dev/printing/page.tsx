@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { renderPrintProblemEmail, type ProblemKind } from "@/lib/bambu/approval-email";
+import { printerPreviews } from "@/lib/email/copy/previews/printers";
 import { checkWindow, shopTime, whenLabel } from "@/lib/bambu/window";
 import { PrintingPreview, type Tab } from "./PrintingPreview";
 
@@ -22,6 +23,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       return { kind, to: e.to, subject: e.subject, html: e.html };
     }),
   );
+  for (const [kind, make] of [["finished", printerPreviews["print-finished"]], ["colour", printerPreviews["colour-in"]]] as const) {
+    const e = await make(undefined);
+    const html = (e.attachments ?? []).reduce((h, a) => h.replaceAll(`cid:${a.cid}`, `data:${a.contentType};base64,${a.content.toString("base64")}`), e.html);
+    emails.unshift({ kind: kind as ProblemKind, to: e.to, subject: e.subject, html });
+  }
   // Friday 7:30 pm, 2 h print: where does it go?
   const fri = checkWindow(2 * 3600, shopTime("2026-12-04", "19:30"));
   const sat = checkWindow(3600, shopTime("2026-12-05", "07:30"));

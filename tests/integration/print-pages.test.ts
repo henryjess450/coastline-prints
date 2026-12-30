@@ -2,17 +2,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
 
-const fake = vi.hoisted(() => ({ idle: true, plateClear: true, started: [] as unknown[], sliced: [] as Record<string, unknown>[], seconds: 600, hold: null as Promise<void> | null, slots: [] as unknown[] }));
+const fake = vi.hoisted(() => ({ finished: false, idle: true, plateClear: true, started: [] as unknown[], sliced: [] as Record<string, unknown>[], seconds: 600, hold: null as Promise<void> | null, slots: [] as unknown[] }));
 vi.mock("@/lib/bambu/printer", () => ({
   bambuSettings: () => ({ host: "x", serial: "x", code: "x" }),
-  printerLive: async () => ({ configured: true, online: true, state: fake.idle ? "IDLE" : "RUNNING", percent: 40, remainingMin: 30, job: "CP-1 someone else", slots: fake.slots, loaded: null, printError: null, error: null, updatedAt: Date.now() }),
+  printerLive: async () => ({ configured: true, online: true, state: fake.finished ? "FINISH" : fake.idle ? "IDLE" : "RUNNING", percent: 40, remainingMin: 30, job: "CP-1 someone else", slots: fake.slots, loaded: null, printError: null, error: null, updatedAt: Date.now() }),
   isIdle: (l: { state: string }) => l.state === "IDLE",
   uploadToPrinter: async () => {},
   removeFromPrinter: async () => 0,
   sentSoFar: () => null,
   startOnPrinter: async (_id: string, opts: unknown) => void fake.started.push(opts),
 }));
-vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
+vi.mock("@/lib/bambu/camera", () => ({ snapshot: async () => Buffer.from([0xff, 0xd8, 9]), checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
 const photo = { id: 7, jpg: Buffer.from([0xff, 0xd8, 1]) };
 vi.mock("@/lib/bambu/live-camera", () => ({ livePhoto: () => photo }));
 vi.mock("@/lib/bambu/slice", async (orig) => ({
@@ -41,7 +41,10 @@ const { modelFromLink, pickInstance, pickVersion } = await import("@/lib/pages/l
 const { overLimit, usage } = await import("@/lib/pages/limits");
 const { startRun, viewRun } = await import("@/lib/pages/runs");
 const progressRoute = await import("@/app/api/for/[slug]/progress/route");
-const { sayPlateClear } = await import("@/lib/bambu/jobs");
+const wishRoute = await import("@/app/api/for/[slug]/wish/route");
+const { addWish, removeWishes, wishesOf } = await import("@/lib/pages/wishes");
+const { previewMesh } = await import("@/lib/pages/mesh");
+const { machineTick, sayPlateClear } = await import("@/lib/bambu/jobs");
 const { prepare, printIt, pageStatus, removeIt } = await import("@/lib/pages/prints");
 const statusRoute = await import("@/app/api/for/[slug]/status/route");
 const modelRoute = await import("@/app/api/for/[slug]/start/route");
@@ -60,7 +63,7 @@ const emailRoute = await import("@/app/api/for/[slug]/email/route");
 const watchRoute = await import("@/app/api/watch/[token]/route");
 const photoRoute = await import("@/app/api/watch/[token]/photo/route");
 const { emailWatch } = await import("@/lib/pages/watch");
-const { buildColourInEmail, buildWatchEmail } = await import("@/lib/pages/watch-email");
+const { buildColourInEmail, buildFinishedEmail, buildWatchEmail } = await import("@/lib/pages/watch-email");
 
 const cube = (mm: number) => {
   const p = [[0, 0, 0], [mm, 0, 0], [0, mm, 0], [0, 0, mm]];
@@ -277,6 +280,19 @@ describe("printing", () => {
     expect(mail.html).toContain(`/watch/${auth.watchToken(next)}`);
     await db.machineJob.update({ where: { id: next }, data: { status: "CANCELLED" } });
     expect(await buildWatchEmail(next, true)).toBeNull();
+
+    // Finished: an email with the camera's photo.
+    await db.machineJob.update({ where: { id: next }, data: { status: "PRINTING", startedAt: new Date() } });
+    expect(await buildFinishedEmail(next)).toBeNull();
+    fake.finished = true;
+    vi.setSystemTime(new Date("2026-12-30T21:00:00Z"));
+    await machineTick();
+    fake.finished = false;
+    expect((await job(next)).status).toBe("DONE");
+    expect(await db.outboxJob.count({ where: { dedupeKey: `print-finished:${next}` } })).toBe(1);
+    const done = (await buildFinishedEmail(next))!;
+    expect(done).toMatchObject({ to: "sam@example.com", subject: "dragon is done!", attachments: [{ cid: "finished", content: Buffer.from([0xff, 0xd8, 9]) }] });
+    expect(done.html).toContain("cid:finished");
   });
 
   it("counts filament while it prints, and keeps what a stopped print used", async () => {
@@ -310,6 +326,67 @@ describe("printing", () => {
     expect(await prepare(page, zip, opts)).toEqual({ choose: "file", options: ["a/head.stl", "a/tail.stl"] });
     expect(await prepare(page, zip, { ...opts, pick: "a/tail.stl" })).toHaveProperty("jobId");
     await expect(prepare(page, { name: "big.stl", bytes: cube(350) }, opts)).rejects.toThrow(/50%/);
+  });
+});
+
+describe("saved links", () => {
+  const as = (body: unknown, login = true) => wishRoute.POST(new Request("http://x", { method: "POST", headers: login ? { cookie: `${auth.pageCookie(page)}=${auth.pageSession(page)}` } : {}, body: JSON.stringify(body) }), { params: Promise.resolve({ slug: page.slug }) });
+  beforeEach(async () => {
+    await db.printWish.deleteMany();
+    await auth.setPagePassword(page.id, "a good password");
+    page = (await auth.openPage(page.slug))!;
+  });
+
+  it("keeps the name and photo from MakerWorld, and the name in any other link", async () => {
+    const pic = new Uint8Array(await sharp({ create: { width: 900, height: 600, channels: 3, background: "#7b3fb8" } }).png().toBuffer());
+    const get = (async (u: string | URL) => ({ status: 200, type: "", name: null, url: String(u), body: String(u).includes("/design/") ? strToU8(JSON.stringify({ title: "Cute Dragon", coverUrl: "https://pics.example.com/a.png" })) : pic })) as unknown as Parameters<typeof addWish>[2];
+    await addWish(page, "makerworld.com/en/models/123-cute-dragon", get);
+    await addWish(page, "https://www.printables.com/model/3161-3d-benchy", get);
+    const list = (await pageStatus(page)).wishes;
+    expect(list.map((w) => [w.title, w.site, w.photo]).sort()).toEqual([["3d benchy", "printables.com", false], ["Cute Dragon", "makerworld.com", true]]);
+    await expect(addWish(page, "https://makerworld.com/en/models/123-cute-dragon", get)).rejects.toThrow(/already/);
+    const photo = (id: string, cookie = `${auth.pageCookie(page)}=${auth.pageSession(page)}`) => wishRoute.GET(new Request(`http://x?id=${id}`, { headers: { cookie } }), { params: Promise.resolve({ slug: page.slug }) });
+    const dragon = list.find((w) => w.photo)!.id;
+    expect((await photo(dragon)).headers.get("content-type")).toBe("image/webp");
+    expect((await photo(dragon, "")).status).toBe(401);
+    expect((await as({ remove: dragon })).status).toBe(200);
+    expect((await photo(dragon)).status).toBe(404);
+  });
+
+  it("needs a login, a real link, and only touches your own", async () => {
+    expect((await as({ link: "https://example.com/a.stl" }, false)).status).toBe(401);
+    expect((await as({ link: "" })).status).toBe(400);
+    expect((await as({ link: "http://127.0.0.1/x" })).status).toBe(400);
+    expect((await as({ link: "https://example.com/files/desk-clip.stl" })).status).toBe(200);
+    const [w] = await wishesOf(page.id);
+    expect(w.title).toBe("Desk clip");
+    await removeWishes({ pageId: "someone-else", id: w.id });
+    expect(await wishesOf(page.id)).toHaveLength(1);
+  });
+});
+
+describe("looking at it in 3D", () => {
+  it("shows a one-colour model without printing it", async () => {
+    const before = await db.machineJob.count();
+    const r = await prepare(page, { name: "cube.stl", bytes: cube(20) }, { ...opts, look: true });
+    if (!("choose" in r) || r.choose !== "look") throw new Error();
+    expect(r.mesh.mm).toEqual([20, 20, 20]);
+    const at = Buffer.from(r.mesh.parts[0].at, "base64");
+    expect(at.byteLength).toBe(4 * 18);
+    expect([...new Uint16Array(Uint8Array.from(at).buffer)].filter((v) => v === 65535)).toHaveLength(9);
+    expect(await db.machineJob.count()).toBe(before);
+    expect(fake.sliced).toEqual([]);
+  });
+
+  it("keeps big models small enough for a phone, and still the right shape", () => {
+    // A bumpy 500 × 500 sheet: half a million triangles.
+    const p: number[] = [], z = (x: number, y: number) => Math.sin(x / 40) * Math.cos(y / 40) * 20;
+    for (let x = 0; x < 500; x++) for (let y = 0; y < 500; y++) for (const [i, j] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) p.push(x + i, y + j, z(x + i, y + j));
+    const m = previewMesh(Float32Array.from(p));
+    const tris = Buffer.from(m.parts[0].at, "base64").byteLength / 18;
+    expect(tris).toBeGreaterThan(20_000);
+    expect(tris).toBeLessThanOrEqual(100_000);
+    expect(m.mm[0]).toBe(500);
   });
 });
 

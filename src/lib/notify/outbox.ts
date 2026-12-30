@@ -198,6 +198,12 @@ async function deliver(kind: string, template: string, payload: Payload, jobId: 
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }
+  if (kind === "email" && template === "print-finished") {
+    const { buildFinishedEmail } = await import("@/lib/pages/watch-email");
+    const email = await buildFinishedEmail(payload.jobId ?? "");
+    if (email) await (mailer ?? getMailer()).send(email, jobId);
+    return;
+  }
   if (kind === "email" && template === "colour-in") {
     const { buildColourInEmail } = await import("@/lib/pages/watch-email");
     const email = await buildColourInEmail((payload as unknown as { requestId?: string }).requestId ?? "");

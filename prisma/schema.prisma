@@ -879,6 +879,18 @@ model ColourRequest {
   @@index([pageId, status])
 }
 
+/// A link someone saved on their print page to print later (pages/wishes.ts).
+model PrintWish {
+  id        String   @id @default(cuid())
+  pageId    String
+  link      String
+  title     String
+  photoKey  String?
+  createdAt DateTime @default(now())
+
+  @@unique([pageId, link])
+}
+
 /// A phone or computer that gets the admin app's notifications.
 model PushDevice {
   id        String   @id @default(cuid())

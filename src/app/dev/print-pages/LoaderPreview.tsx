@@ -3,7 +3,8 @@ import { materials } from "@config/materials";
 import { AskColour } from "@/components/pages/AskColour";
 import { useEffect, useState } from "react";
 import { BenchyScene, PrintLoader } from "@/components/pages/PrintLoader";
-import { MatchColours, UsingMulti } from "@/components/pages/PrintPageApp";
+import type { PreviewMesh } from "@/lib/pages/mesh";
+import { Look, MatchColours, UsingMulti, Wishes } from "@/components/pages/PrintPageApp";
 import p from "@/components/pages/print-page.module.css";
 import { WatchCard } from "@/components/pages/PrintWatch";
 import w from "@/components/pages/print-watch.module.css";
@@ -80,7 +81,42 @@ export function AskPreview() {
   );
 }
 
-export function MatchPreview() {
+/** DEV: /dev/print-pages?look shows the 3D preview in each spool's colour, and the saved links. */
+export function LookPreview({ mesh }: { mesh: PreviewMesh }) {
+  const [spool, setSpool] = useState(SPOOLS[3]);
+  const [said, setSaid] = useState("");
+  return (
+    <div className={p.shell}>
+      <div className={p.wrap}>
+        <h2>What do you want to print?</h2>
+        <div className={p.card}>
+          <Look mesh={mesh} colours={{}} fallback={spool.color} scale={100} />
+          <div className={p.askColours} style={{ marginTop: 0 }}>
+            {SPOOLS.map((x) => (
+              <button key={x.index} type="button" aria-label={x.name} className={p.mini} style={{ background: x.color }} onClick={() => setSpool(x)} />
+            ))}
+          </div>
+          <button type="button" className={`${p.go} ${p.wide}`}>
+            <span className={p.dot} style={{ background: spool.color }} />
+            Print it in {spool.name}
+          </button>
+        </div>
+        <Wishes
+          canAdd={false}
+          onPrint={setSaid}
+          onChange={async () => {}}
+          wishes={[
+            { id: "1", title: "Articulated Dragon", link: "https://makerworld.com/en/models/1", site: "makerworld.com", photo: false },
+            { id: "2", title: "Cable clip for a desk edge, no supports needed", link: "https://www.printables.com/model/2", site: "printables.com", photo: false },
+          ]}
+        />
+        <p className={p.status}>{said}</p>
+      </div>
+    </div>
+  );
+}
+
+export function MatchPreview({ mesh }: { mesh: PreviewMesh }) {
   const [said, setSaid] = useState("");
   return (
     <div className={p.shell}>
@@ -90,7 +126,7 @@ export function MatchPreview() {
           <div className={p.input} style={{ display: "flex", alignItems: "center" }}>makerworld.com/en/models/12345</div>
           <div style={{ height: 16 }} />
           <UsingMulti using="3 colours 0.2mm layer, 2 walls, 15% infill" other="Use the usual version" busy={false} onOther={() => setSaid("usual")} />
-          <MatchColours slots={SPOOLS} slot={SPOOLS[3]} busy={false} onPrint={setSaid} colours={[{ n: 2, hex: "#FFFFFF", name: "White", share: 0.34 }, { n: 1, hex: "#DE4343", name: "Red", share: 0.33 }, { n: 4, hex: "#3F8E43", name: "Green", share: 0.18 }, { n: 3, hex: "#000000", name: "Black", share: 0.004 }]} />
+          <MatchColours mesh={mesh} slots={SPOOLS} slot={SPOOLS[3]} busy={false} onPrint={setSaid} colours={[{ n: 2, hex: "#FFFFFF", name: "White", share: 0.34 }, { n: 1, hex: "#DE4343", name: "Red", share: 0.33 }, { n: 4, hex: "#3F8E43", name: "Green", share: 0.18 }, { n: 3, hex: "#000000", name: "Black", share: 0.004 }]} />
         </div>
         <p className={p.status}>{said}</p>
       </div>

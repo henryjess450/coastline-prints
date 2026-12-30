@@ -18,6 +18,8 @@ import { parseStl } from "@/lib/stl/parse";
 import { isOutOfService } from "@/lib/printers/service";
 import { usableVolume } from "@/lib/printers/fit";
 import { watchToken } from "./auth";
+import { previewMesh, type PreviewMesh } from "./mesh";
+import { wishesOf } from "./wishes";
 import { askableColours, askedColours } from "./colours";
 import { overLimit, usage, withTurn } from "./limits";
 import type { ModelFile } from "./links";
@@ -103,13 +105,13 @@ function sizeOf(p: Float32Array) {
   return { x: hi[0] - lo[0], y: hi[1] - lo[1], z: hi[2] - lo[2] };
 }
 
-export type PrepareOpts = { slot: number; color: string | null; pick?: string; plate?: number; scale: number; supports: boolean | null; /** Which spool each of the file's colours prints in, or "one" for all of it in `slot`. */ colours?: "one" | Record<string, SpoolPick> };
+export type PrepareOpts = { /** Just show it in 3D, don't print it yet. */ look?: boolean; slot: number; color: string | null; pick?: string; plate?: number; scale: number; supports: boolean | null; /** Which spool each of the file's colours prints in, or "one" for all of it in `slot`. */ colours?: "one" | Record<string, SpoolPick> };
 type SpoolPick = { slot: number; color: string | null };
 /** One of the colours in a file: its number there, what it looks like, and how much of the surface it covers. */
 export type FileColour = { n: number; hex: string | null; name: string; share: number };
 /** What we went with by ourselves, and how to pick something else: another version of the listing, or another file in the zip. */
 export type Instead = { using: string; version?: string; files?: string[] };
-export type Prepared = { jobId: string } | ({ instead?: Instead } & ({ choose: "colours"; options: FileColour[] } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] }));
+export type Prepared = { jobId: string } | ({ instead?: Instead } & ({ choose: "colours"; options: FileColour[]; mesh: PreviewMesh } | { choose: "look"; mesh: PreviewMesh } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] }));
 
 /**
  * Checks the file, then in the background slices it and sends it to the
@@ -151,7 +153,8 @@ export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, 
   if (scale > most + 1e-6) throw new PageError(`Too big for the printer at ${o.scale}%. The most that fits is ${Math.floor(most * 100)}%.`);
 
   const colours = project ? coloursUsed(project.parts) : [];
-  if (colours.length > 1 && !o.colours) return { choose: "colours", instead, options: fileColours(project!, colours, material) };
+  if (colours.length > 1 && !o.colours) return { choose: "colours", instead, options: fileColours(project!, colours, material), mesh: previewMesh(project!) };
+  if (o.look) return { choose: "look", instead, mesh: previewMesh(project ?? positions) };
   const match = colours.length > 1 && o.colours && o.colours !== "one" ? await matchSpools(project!, colours, o.colours) : null;
 
   if ((await db.machineJob.count({ where: { pageId: page.id, status: { in: ["PREPARING", "READY", "WAITING"] } } })) >= 5) throw new PageError("You have 5 prints lined up already. Remove one first.");
@@ -302,12 +305,13 @@ export type PageStatus = Awaited<ReturnType<typeof pageStatus>>;
 export async function pageStatus(page: PrintPage) {
   // A restart mid-slice leaves a job behind.
   await db.machineJob.updateMany({ where: { pageId: page.id, status: "PREPARING", createdAt: { lt: new Date(Date.now() - STUCK_MS) } }, data: { status: "FAILED", error: "Slicing took too long. Try again." } });
-  const [live, out, used, over, asked, jobs] = await Promise.all([
+  const [live, out, used, over, asked, wishes, jobs] = await Promise.all([
     printerLive(PRINTER),
     isOutOfService(PRINTER),
     usage(page),
     overLimit(page),
     askedColours(page.id),
+    wishesOf(page.id),
     db.machineJob.findMany({ where: { pageId: page.id, OR: [{ status: { in: OPEN } }, { status: { in: ["DONE", "FAILED", "CANCELLED"] }, updatedAt: { gte: new Date(Date.now() - 3 * 86_400_000) } }] }, orderBy: { createdAt: "desc" }, take: 12 }),
   ]);
   const busy = live.online && !isIdle(live);
@@ -317,6 +321,7 @@ export async function pageStatus(page: PrintPage) {
   return {
     ask: { asked, choices: await askableColours(slots) },
     usage: { ...counts, over, spools: months[0]?.rows ?? [] },
+    wishes,
     canEmail: !!page.email,
     printer: !live.online ? ("offline" as const) : out ? ("out" as const) : busy ? ("busy" as const) : ("free" as const),
     // Not whose print it is or what: that could be a customer's.

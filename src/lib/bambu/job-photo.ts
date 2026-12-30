@@ -78,14 +78,16 @@ export function drawModel(p: Float32Array, hex: string, size = SIZE): Uint8Array
   return out;
 }
 
+const shrink = (s: Sharp) => s.resize(SIZE, SIZE, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#eceff2" }).webp({ quality: 82 }).toBuffer();
+export const smallPhoto = (bytes: Uint8Array) => shrink(sharp(bytes, { limitInputPixels: 60_000_000 }).rotate());
+
 export type PhotoFrom = { pictures: (Uint8Array | null | undefined)[]; model?: { positions: Float32Array; color: string | null } };
 
 /** Keeps the first picture that opens. Never throws: a print must not fail over its photo. */
 export async function saveJobPhoto(jobId: string, from: PhotoFrom) {
   try {
-    const shrink = (s: Sharp) => s.resize(SIZE, SIZE, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#eceff2" }).webp({ quality: 82 }).toBuffer();
     let photo: Buffer | null = null;
-    for (const p of from.pictures) if (p && !photo) photo = await shrink(sharp(p, { limitInputPixels: 60_000_000 }).rotate()).catch(() => null);
+    for (const p of from.pictures) if (p && !photo) photo = await smallPhoto(p).catch(() => null);
     if (!photo && from.model) photo = await shrink(sharp(drawModel(from.model.positions, from.model.color ?? "#8a8f98"), { raw: { width: SIZE, height: SIZE, channels: 4 } }));
     if (!photo) return;
     const photoKey = `job-photos/${jobId}.webp`;

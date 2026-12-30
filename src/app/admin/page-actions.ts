@@ -5,6 +5,7 @@ import { declineJob } from "@/lib/bambu/jobs";
 import { db } from "@/lib/db";
 import { answerColour } from "@/lib/pages/colours";
 import { saveMakerworldToken, setPagePassword } from "@/lib/pages/auth";
+import { removeWishes } from "@/lib/pages/wishes";
 import { testMakerworldToken } from "@/lib/pages/links";
 
 /* Admin > Print pages. */
@@ -59,6 +60,7 @@ export async function deletePageAction(id: string): Promise<Result> {
   await requireAdmin();
   for (const j of await db.machineJob.findMany({ where: { pageId: id, status: { in: ["READY", "WAITING"] } }, select: { id: true } })) await declineJob(j.id);
   await db.colourRequest.deleteMany({ where: { pageId: id } });
+  await removeWishes({ pageId: id });
   await db.printPage.deleteMany({ where: { id } });
   revalidatePath(PATH);
   return { ok: true };
