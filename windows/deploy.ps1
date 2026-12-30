@@ -9,5 +9,18 @@ Set-Location $repo
 $log = Join-Path $repo "deploy.log"
 "=== Deploy started $(Get-Date -Format s) ===" | Out-File $log -Encoding utf8
 git pull 2>&1 | Out-File $log -Append -Encoding utf8
-docker compose up -d --build 2>&1 | Out-File $log -Append -Encoding utf8
-"=== Deploy finished $(Get-Date -Format s), exit $LASTEXITCODE ===" | Out-File $log -Append -Encoding utf8
+# One stage at a time. Docker builds them all at once otherwise, and with 6 GB that has crashed it,
+# which takes every site on this PC down with it. Finished stages are cached, so this is quick.
+$orca = (docker compose config --format json | ConvertFrom-Json).services.app.build.args.ORCA_APPIMAGE_URL
+$code = 0
+foreach ($stage in "libs", "orca", "deps", "build") {
+  "--- $stage $(Get-Date -Format s) ---" | Out-File $log -Append -Encoding utf8
+  docker build --progress plain --target $stage --build-arg "ORCA_APPIMAGE_URL=$orca" --output type=cacheonly . 2>&1 | Out-File $log -Append -Encoding utf8
+  $code = $LASTEXITCODE
+  if ($code -ne 0) { break }
+}
+if ($code -eq 0) {
+  docker compose up -d --build 2>&1 | Out-File $log -Append -Encoding utf8
+  $code = $LASTEXITCODE
+}
+"=== Deploy finished $(Get-Date -Format s), exit $code ===" | Out-File $log -Append -Encoding utf8

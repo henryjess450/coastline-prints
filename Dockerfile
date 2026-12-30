@@ -40,15 +40,18 @@ RUN mkdir -p /opt/orca && if [ -n "$ORCA_APPIMAGE_URL" ]; then \
       && rm -rf /tmp/orca.AppImage /tmp/squashfs-root /var/lib/apt/lists/*; \
     fi
 
-# 4. Run it.
-FROM base AS runner
+# 4. The libraries OrcaSlicer needs (only when it's being installed). Its own stage, so
+#    windows/deploy.ps1 can build it by itself and a code change doesn't redo it.
+FROM base AS libs
 ARG ORCA_APPIMAGE_URL=""
-# The libraries OrcaSlicer needs (only when it's being installed). Before the app copy so it stays cached.
 RUN if [ -n "$ORCA_APPIMAGE_URL" ]; then \
       apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libgtk-3-0t64 libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libglu1-mesa \
         libsm6 libice6 libmspack0t64 libavformat61 libavcodec61 libswscale8 libavutil59 \
       && rm -rf /var/lib/apt/lists/*; \
     fi
+
+# 5. Run it.
+FROM libs AS runner
 COPY --from=orca /opt/orca /opt/orca
 COPY slicer/presets /opt/orca-presets
 ENV NODE_ENV=production \
