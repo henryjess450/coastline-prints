@@ -13,3 +13,5 @@ data
 coverage
 src/generated
 windows/caddy.exe
+# Written during a deploy: copying it in would make every build start over.
+deploy.log

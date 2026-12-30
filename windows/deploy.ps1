@@ -11,9 +11,10 @@ $log = Join-Path $repo "deploy.log"
 git pull 2>&1 | Out-File $log -Append -Encoding utf8
 # One stage at a time. Docker builds them all at once otherwise, and with 6 GB that has crashed it,
 # which takes every site on this PC down with it. Finished stages are cached, so this is quick.
+# The site itself is built last, once, by compose.
 $orca = (docker compose config --format json | ConvertFrom-Json).services.app.build.args.ORCA_APPIMAGE_URL
 $code = 0
-foreach ($stage in "libs", "orca", "deps", "build") {
+foreach ($stage in "libs", "orca", "deps") {
   "--- $stage $(Get-Date -Format s) ---" | Out-File $log -Append -Encoding utf8
   docker build --progress plain --target $stage --build-arg "ORCA_APPIMAGE_URL=$orca" --output type=cacheonly . 2>&1 | Out-File $log -Append -Encoding utf8
   $code = $LASTEXITCODE
