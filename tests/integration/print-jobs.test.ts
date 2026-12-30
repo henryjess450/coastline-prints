@@ -1,5 +1,5 @@
 /** On-demand printing: approve → window → clear plate → start. The printer and camera are faked. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 
 const fake = vi.hoisted(() => ({ idle: true, plateClear: true, started: [] as unknown[] }));
@@ -14,7 +14,7 @@ vi.mock("@/lib/bambu/printer", () => ({
 vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
 
 const { db } = await import("@/lib/db");
-const { approveJob, createUploadJob } = await import("@/lib/bambu/jobs");
+const { approveJob, createUploadJob, machineTick, scheduleWaiting, startWaitingNow } = await import("@/lib/bambu/jobs");
 const { setPrinterService } = await import("@/lib/printers/service");
 
 const sliced = (seconds: number) =>
@@ -73,5 +73,54 @@ describe("press go", () => {
     const r = await approveJob(job.id, [0]);
     expect(r.ok).toBe(false);
     expect(fake.started).toEqual([]);
+  });
+});
+
+describe("print it anyway, past the cutoff", () => {
+  const LATE = new Date("2026-12-30T04:40:00Z"); // 8:40 pm
+  const order = async (seconds = 3600, source = "order") => {
+    const job = await createUploadJob("a1-mini", "late.gcode.3mf", sliced(seconds));
+    return db.machineJob.update({ where: { id: job.id }, data: { source, status: "ASK" } });
+  };
+  const get = (id: string) => db.machineJob.findUniqueOrThrow({ where: { id } });
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: LATE }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("waits for morning without it, and starts now with it (orders, print pages, and ones longer than a day)", async () => {
+    const waits = await order();
+    expect((await approveJob(waits.id, [0])).ok).toBe(true);
+    expect(fake.started).toHaveLength(0);
+    expect((await startWaitingNow(waits.id, {})).ok).toBe(false);
+    expect(await startWaitingNow(waits.id, { anyTime: true })).toEqual({ ok: true, message: "Started." });
+    for (const [seconds, source] of [[3600, "page"], [20 * 3600, "order"]] as const) {
+      await db.machineJob.updateMany({ where: { status: "PRINTING" }, data: { status: "DONE" } });
+      expect((await approveJob((await order(seconds, source)).id, [0], { anyTime: true })).ok).toBe(true);
+    }
+    expect(fake.started).toHaveLength(3);
+  });
+
+  it("can be set for a late time, and starts by itself then", async () => {
+    const job = await order();
+    await approveJob(job.id, [0]);
+    const at = new Date("2026-12-30T04:47:00Z"); // 8:47 pm
+    expect((await scheduleWaiting(job.id, at)).ok).toBe(false);
+    expect((await scheduleWaiting(job.id, at, true)).ok).toBe(true);
+    await machineTick();
+    expect(fake.started).toHaveLength(0);
+    vi.setSystemTime(new Date("2026-12-30T04:47:30Z"));
+    await machineTick();
+    expect(fake.started).toHaveLength(1);
+  });
+
+  it("is remembered while the printer is busy or the plate isn't clear", async () => {
+    const job = await order();
+    fake.plateClear = false;
+    await approveJob(job.id, [0], { anyTime: true });
+    fake.idle = false;
+    await machineTick();
+    expect(await get(job.id)).toMatchObject({ status: "WAITING", startAfter: null, anyTime: true });
+    fake.idle = fake.plateClear = true;
+    await machineTick();
+    expect(fake.started).toHaveLength(1);
   });
 });

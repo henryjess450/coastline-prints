@@ -38,7 +38,6 @@ export function EmailApprove(p: { jobId: string; token: string; status: string; 
         slots={p.slots}
         initialSlot={p.initialSlot}
         cameraSrc={`/print/${p.jobId}/camera?t=${p.token}`}
-        allowAnyTime={false}
         goLabel={p.status === "WAITING" ? "Start now" : "Print it"}
         onGo={(mapping, opts) => emailApproveAction(p.jobId, p.token, mapping, opts.plateConfirmed)}
       />

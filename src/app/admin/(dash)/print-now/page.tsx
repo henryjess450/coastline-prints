@@ -49,6 +49,7 @@ export default async function PrintNowPage() {
       grams: j.grams,
       filaments: JSON.parse(j.filaments) as JobFilament[],
       want: it ? { type: it.material, color: colourOf(it.material, it.colorId), name: `${it.colorName} ${it.material}` } : null,
+      anyTime: j.anyTime,
       startAfter: j.startAfter?.toISOString() ?? null,
       amsMapping: j.amsMapping ? (JSON.parse(j.amsMapping) as number[]) : null,
       at: (j.startedAt ?? j.createdAt).toISOString(),

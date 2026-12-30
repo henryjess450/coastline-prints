@@ -194,7 +194,7 @@ export type ApproveResult = { ok: true; message: string } | { ok: false; error: 
 /**
  * Yes, with these AMS slots (one per filament in the file). It starts now if
  * the printer is free and it can end by the cutoff; otherwise it waits.
- * `anyTime` (your own uploads only) skips the cutoff.
+ * `anyTime` (Admin > Print now only) skips the time rules, and is remembered while it waits.
  */
 export async function approveJob(jobId: string, amsMapping: number[], opts: StartOpts = {}): Promise<ApproveResult> {
   const job = await db.machineJob.findUnique({ where: { id: jobId } });
@@ -208,16 +208,16 @@ export async function approveJob(jobId: string, amsMapping: number[], opts: Star
   if (opts.startAt) {
     const bad = await scheduleProblem(job, opts.startAt, opts.anyTime);
     if (bad) return { ok: false, error: bad };
-    await db.machineJob.update({ where: { id: jobId }, data: { status: "WAITING", amsMapping: JSON.stringify(amsMapping.slice(0, need)), startAfter: opts.startAt, approvedAt: new Date(), error: null } });
+    await db.machineJob.update({ where: { id: jobId }, data: { status: "WAITING", amsMapping: JSON.stringify(amsMapping.slice(0, need)), startAfter: opts.startAt, anyTime: !!opts.anyTime, approvedAt: new Date(), error: null } });
     return { ok: true, message: `Scheduled. It starts by itself ${whenLabel(opts.startAt)}.` };
   }
 
   const window = checkWindow(job.printSeconds ?? 0);
   if (!window.ok && window.reason === "too-long" && !opts.anyTime) {
-    return { ok: false, error: `It's too long to finish in one day before ${onDemand.mustEndBy.replace(/^0/, "")}, so it can't run on its own. Start it from the printer if you want it anyway.` };
+    return { ok: false, error: `It's too long to finish in one day before ${onDemand.mustEndBy.replace(/^0/, "")}, so it can't run on its own.${job.source === "page" ? "" : " Tick \"Print it anyway\" in Print now to run it."}` };
   }
   const startAfter = !opts.anyTime && !window.ok && window.reason !== "too-long" ? window.startAt : null;
-  await db.machineJob.update({ where: { id: jobId }, data: { status: "WAITING", amsMapping: JSON.stringify(amsMapping.slice(0, need)), startAfter, approvedAt: new Date(), error: null } });
+  await db.machineJob.update({ where: { id: jobId }, data: { status: "WAITING", amsMapping: JSON.stringify(amsMapping.slice(0, need)), startAfter, anyTime: !!opts.anyTime, approvedAt: new Date(), error: null } });
   const started = await tryStart(jobId, opts);
   if (started === "started") return { ok: true, message: `Started on the ${printerName(job.printerId)}.` };
   if (started === "plate") return { ok: true, message: "The camera thinks something is on the build plate, so it's waiting. Clear the plate and it starts by itself (or tick \"the plate is clear\" and press Go again)." };
@@ -237,17 +237,17 @@ export async function declineJob(jobId: string) {
 const starting = new Set<string>();
 
 /**
- * anyTime: skip the cutoff (your own uploads). plateConfirmed: you looked and
+ * anyTime: skip the time rules (you said so in Print now). plateConfirmed: you looked and
  * said the plate is clear, so the camera check is skipped for this start only.
  */
 type StartOpts = { anyTime?: boolean; plateConfirmed?: boolean; startAt?: Date };
 
-/** Why a print can't be scheduled for `at`, or null if it can. Orders must fit the day's window; your own files can run any time if you say so. */
-async function scheduleProblem(job: { source: string; printSeconds: number | null }, at: Date, anyTime?: boolean) {
+/** Why a print can't be scheduled for `at`, or null if it can. It must fit the day's window, unless you say it can run any time. */
+async function scheduleProblem(job: { printSeconds: number | null }, at: Date, anyTime?: boolean) {
   if (Number.isNaN(at.getTime())) return "Pick a date and time.";
   if (at.getTime() < Date.now() - 60_000) return "That time has already gone.";
   if (at.getTime() > Date.now() + 60 * 86400_000) return "Pick a time in the next two months.";
-  if (anyTime && job.source === "upload") return null;
+  if (anyTime) return null;
   const w = checkWindow(job.printSeconds ?? 0, at);
   if (w.ok) return null;
   const t = (hhmm: string) => hhmm.replace(/^0/, "");
@@ -266,8 +266,8 @@ export async function scheduleWaiting(jobId: string, at: Date | null, anyTime?: 
     const bad = await scheduleProblem(job, at, anyTime);
     if (bad) return { ok: false, error: bad };
   }
-  await db.machineJob.update({ where: { id: jobId }, data: { startAfter: at, error: null } });
-  return { ok: true, message: at ? `It starts by itself ${whenLabel(at)}.` : "It starts as soon as the printer and the time window allow." };
+  await db.machineJob.update({ where: { id: jobId }, data: { startAfter: at, anyTime: !!anyTime, error: null } });
+  return { ok: true, message: at ? `It starts by itself ${whenLabel(at)}.` : anyTime ? "It starts as soon as the printer is free." : "It starts as soon as the printer and the time window allow." };
 }
 
 /** Sends a WAITING job to the printer if it's free, the plate is clear and the window allows. */
@@ -279,7 +279,7 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
     if (!job || job.status !== "WAITING" || !job.fileKey) return "later";
     if (job.startAfter && job.startAfter > new Date()) return "later";
     if (await isOutOfService(job.printerId)) return "later";
-    if (!opts.anyTime && job.source !== "upload") {
+    if (!opts.anyTime && !job.anyTime && job.source !== "upload") {
       const w = checkWindow(job.printSeconds ?? 0);
       if (!w.ok) {
         // Missed tonight's window while waiting: try again tomorrow morning.
@@ -364,12 +364,12 @@ export async function startWaitingNow(jobId: string, opts: StartOpts, amsMapping
   }
   const job = await db.machineJob.findUnique({ where: { id: jobId } });
   if (!job || job.status !== "WAITING") return { ok: false, error: "That print isn't waiting." };
-  if (job.startAfter && job.startAfter > new Date() && !opts.anyTime) return { ok: false, error: "It's waiting for the morning so it can end before the cutoff." };
-  await db.machineJob.update({ where: { id: jobId }, data: { startAfter: null } });
+  if (job.startAfter && job.startAfter > new Date() && !opts.anyTime) return { ok: false, error: "It's waiting for its time so it can end before the cutoff. Tick \"Print it anyway\" in Print now to start it." };
+  await db.machineJob.update({ where: { id: jobId }, data: { startAfter: null, ...(opts.anyTime ? { anyTime: true } : {}) } });
   const r = await tryStart(jobId, { ...opts, anyTime: opts.anyTime || job.source === "upload" });
   if (r === "started") return { ok: true, message: "Started." };
   if (r === "plate") return { ok: false, error: "The camera still sees something on the plate." };
-  if (r === "busy") return { ok: false, error: "The printer is busy." };
+  if (r === "busy") return opts.anyTime ? { ok: true, message: "The printer is busy. It starts as soon as it's free, whatever the time." } : { ok: false, error: "The printer is busy." };
   if (r === "later") return { ok: false, error: "It can't end before the cutoff now, so it'll start in the morning." };
   return { ok: false, error: r };
 }

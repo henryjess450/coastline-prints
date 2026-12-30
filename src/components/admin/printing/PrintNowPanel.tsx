@@ -21,6 +21,8 @@ export type JobRow = {
   filaments: Filament[];
   want: { type: string; color: string; name: string } | null;
   startAfter: string | null;
+  /** You said it may run outside the time window. */
+  anyTime: boolean;
   /** The AMS slot saved for each of the file's filaments (set once it's said yes). */
   amsMapping: number[] | null;
   at: string;
@@ -107,7 +109,7 @@ export function PrintNowPanel(p: {
         <div>
           <h1 className="font-display text-3xl font-bold">Print now</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
-            Send a print to the {p.printerName} with one press. Orders on it {p.rules.auto ? "get sliced and emailed to you to approve" : "wait for you here"}. Nothing starts before {fmt(p.rules.earliestStart)} on weekdays ({fmt(p.rules.weekendStart)} on weekends) or if it would still be running at {fmt(p.rules.mustEndBy)}, and nothing starts by itself unless the camera sees a clear plate.
+            Send a print to the {p.printerName} with one press. Orders on it {p.rules.auto ? "get sliced and emailed to you to approve" : "wait for you here"}. Nothing starts before {fmt(p.rules.earliestStart)} on weekdays ({fmt(p.rules.weekendStart)} on weekends) or if it would still be running at {fmt(p.rules.mustEndBy)} (unless you tick Print it anyway), and nothing starts by itself unless the camera sees a clear plate.
           </p>
         </div>
       </header>
@@ -225,7 +227,8 @@ export function PrintNowPanel(p: {
                     : undefined
                 }
                 cameraSrc={p.connected ? cam : null}
-                allowAnyTime={j.source === "upload"}
+                anyTimeUntil={fmt(p.rules.mustEndBy)}
+                anyTimeSaved={j.anyTime}
                 goLabel={j.status === "WAITING" ? "Start now" : "Go"}
                 onGo={async (mapping, opts) => {
                   const r = await goAction(j.id, mapping, opts);

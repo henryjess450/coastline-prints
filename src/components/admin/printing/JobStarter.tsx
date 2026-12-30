@@ -33,7 +33,8 @@ export function JobStarter({
   scheduledAt,
   onSchedule,
   cameraSrc,
-  allowAnyTime,
+  anyTimeUntil,
+  anyTimeSaved = false,
   goLabel = "Go",
   onGo,
 }: {
@@ -51,8 +52,10 @@ export function JobStarter({
   scheduledAt?: string | null;
   onSchedule?: (at: string | null, anyTime: boolean) => Promise<Result>;
   cameraSrc: string | null;
-  /** Your own uploads may run past the cutoff if you tick it. */
-  allowAnyTime: boolean;
+  /** Offer "print it anyway", past this cutoff ("9:15 pm"). */
+  anyTimeUntil?: string;
+  /** Already ticked for this print. */
+  anyTimeSaved?: boolean;
   goLabel?: string;
   onGo: (amsMapping: number[], opts: { anyTime: boolean; plateConfirmed: boolean; startAt?: string | null }) => Promise<Result>;
 }) {
@@ -70,7 +73,7 @@ export function JobStarter({
     setPickNote(null);
     start(async () => setPickNote(await onPick(toMapping(next))));
   };
-  const [anyTime, setAnyTime] = useState(false);
+  const [anyTime, setAnyTime] = useState(anyTimeSaved);
   const [when, setWhen] = useState<"asap" | "at">("asap");
   const [at, setAt] = useState(() => toLocalInput(scheduledAt ?? new Date(Date.now() + 3600_000).toISOString()));
   const [schedNote, setSchedNote] = useState<Result | null>(null);
@@ -131,10 +134,19 @@ export function JobStarter({
         </div>
       )}
 
+      {anyTimeUntil && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={anyTime} onChange={(e) => setAnyTime(e.target.checked)} className="mt-0.5 size-4" />
+          <span>
+            Print it anyway. <span className="text-muted">(I know it can run past {anyTimeUntil} or start before opening.)</span>
+          </span>
+        </label>
+      )}
+
       {onSchedule ? (
         <div className="space-y-2 rounded-2xl border border-line p-3">
           <div className="text-sm">
-            Starts <span className="font-semibold">{scheduledAt ? whenText(scheduledAt) : "as soon as the printer is free and the time allows"}</span>
+            Starts <span className="font-semibold">{scheduledAt ? whenText(scheduledAt) : anyTimeSaved ? "as soon as the printer is free" : "as soon as the printer is free and the time allows"}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="h-9 rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-accent-line" />
@@ -170,12 +182,6 @@ export function JobStarter({
           I&apos;ve looked: the plate is clear. <span className="text-muted">(Leave it unticked and the camera decides; it waits if it sees anything on the plate.)</span>
         </span>
       </label>
-      {allowAnyTime && (
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" checked={anyTime} onChange={(e) => setAnyTime(e.target.checked)} className="mt-0.5 size-4" />
-          <span>{onSchedule || when === "at" ? "Allow any time, even outside the morning-to-cutoff window" : "Start now even if it runs past the evening cutoff"}</span>
-        </label>
-      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <Button

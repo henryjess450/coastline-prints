@@ -16,8 +16,9 @@ something.
 - **Ends before 9:15 pm:** an order print never runs past 9:15 pm and never
   starts before 7 am. If it can't finish tonight, it waits for 7 am tomorrow.
   If it's longer than a whole day's window, it won't run on its own.
-  Change the times in `config/printers.ts` (`onDemand`). Your own files can
-  ignore the cutoff if you tick the box.
+  Change the times in `config/printers.ts` (`onDemand`). To run any
+  print later than that, tick **Print it anyway** in Print now. It's remembered
+  while the print waits for its time, the printer or a clear plate.
 - **Clear plate only:** before anything starts, the site takes a picture with
   the printer's camera and compares it with a photo of the empty plate. If
   anything is on the plate, it doesn't start. You get an email, and it starts

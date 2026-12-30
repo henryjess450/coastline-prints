@@ -64,7 +64,7 @@ export function PrintingPreview({ tab, emails, weekend }: { tab: Tab; emails: { 
         {tab === "spools" && (
           <Card className="space-y-3 p-5">
             <Header title="LL-2611-4V5M Village (Silver)" meta="Order · about 2 h 36 min · 82 g · starts Mon 7:00 a.m." status="Waiting to start" />
-            <JobStarter filaments={[]} want={want} slots={slots} saved={[0]} onPick={fake} cameraSrc={null} allowAnyTime={false} goLabel="Start now" onGo={fake} />
+            <JobStarter filaments={[]} want={want} slots={slots} saved={[0]} onPick={fake} cameraSrc={null} anyTimeUntil="9:15 pm" goLabel="Start now" onGo={fake} />
           </Card>
         )}
 
@@ -73,12 +73,12 @@ export function PrintingPreview({ tab, emails, weekend }: { tab: Tab; emails: { 
             <p className="text-sm text-muted">A new print: choose “At a set time” and Go becomes “Schedule it”.</p>
             <Card className="space-y-3 p-5">
               <Header title="CP-2611-AB2C dragon.stl" meta="Order · about 3 h 20 min · 84 g" status="Waiting for your yes" />
-              <JobStarter filaments={[]} want={{ type: "PLA", color: "#1E66B0", name: "Ocean Blue PLA" }} slots={slots} schedule cameraSrc={null} allowAnyTime={false} onGo={fake} />
+              <JobStarter filaments={[]} want={{ type: "PLA", color: "#1E66B0", name: "Ocean Blue PLA" }} slots={slots} schedule cameraSrc={null} anyTimeUntil="9:15 pm" onGo={fake} />
             </Card>
             <p className="text-sm text-muted">A waiting print: see when it starts, move it, or go back to “as soon as it can”.</p>
             <Card className="space-y-3 p-5">
               <Header title="LL-2611-4V5M Village (Silver)" meta="Order · about 2 h 36 min · 82 g" status="Waiting to start" />
-              <JobStarter filaments={[]} want={want} slots={slots} saved={[0]} onPick={fake} schedule scheduledAt="2026-11-30T15:00:00Z" onSchedule={fake} cameraSrc={null} allowAnyTime={false} goLabel="Start now" onGo={fake} />
+              <JobStarter filaments={[]} want={want} slots={slots} saved={[0]} onPick={fake} schedule scheduledAt="2026-11-30T15:00:00Z" onSchedule={fake} cameraSrc={null} anyTimeUntil="9:15 pm" goLabel="Start now" onGo={fake} />
             </Card>
           </>
         )}
