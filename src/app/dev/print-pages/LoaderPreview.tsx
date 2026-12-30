@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { BenchyScene, PrintLoader } from "@/components/pages/PrintLoader";
+import { MatchColours } from "@/components/pages/PrintPageApp";
+import p from "@/components/pages/print-page.module.css";
 import { WatchCard } from "@/components/pages/PrintWatch";
 import w from "@/components/pages/print-watch.module.css";
 import type { RunView, Stage } from "@/lib/pages/runs";
@@ -48,6 +50,26 @@ function CameraPreview({ color, onClose }: { color: string; onClose?: () => void
         </div>
       )}
     </WatchCard>
+  );
+}
+
+const spool = (index: number, name: string, color: string, material: "PLA" | "PETG" = "PLA") => ({ index, name, color, material, label: `Slot ${index + 1}`, type: material, empty: false, remain: 60, usable: true });
+const SPOOLS = [spool(0, "Black", "#161616"), spool(1, "White", "#FFFFFF"), spool(2, "Red", "#D02020"), spool(3, "Purple", "#7B3FB8")];
+
+/** DEV: /dev/print-pages?match shows matching a model's colours to the spools. */
+export function MatchPreview() {
+  const [said, setSaid] = useState("");
+  return (
+    <div className={p.shell}>
+      <div className={p.wrap}>
+        <h2>What do you want to print?</h2>
+        <div className={p.card}>
+          <div className={p.input} style={{ display: "flex", alignItems: "center" }}>makerworld.com/en/models/12345</div>
+          <MatchColours slots={SPOOLS} slot={SPOOLS[3]} busy={false} onPrint={setSaid} colours={[{ n: 2, hex: "#FFFFFF", name: "White", share: 0.34 }, { n: 1, hex: "#DE4343", name: "Red", share: 0.33 }, { n: 4, hex: "#3F8E43", name: "Green", share: 0.18 }, { n: 3, hex: "#000000", name: "Black", share: 0.004 }]} />
+        </div>
+        <p className={p.status}>{said}</p>
+      </div>
+    </div>
   );
 }
 

@@ -46,3 +46,13 @@
 .spent { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 12px; font-size: 14px; color: var(--dim); }
 .login { min-height: 75vh; display: grid; align-content: center; gap: 16px; max-width: 340px; margin: 0 auto; }
 @media (prefers-reduced-motion: reduce) { .shell * { transition: none; } }
+.matchTitle { font-family: var(--font-space-grotesk); font-size: 18px; font-weight: 600; }
+.match { display: grid; margin: 10px 0 18px; }
+.matchRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.swatch { width: 40px; height: 40px; border-radius: 10px; border: 1px solid #57436f; flex: none; }
+.matchName { flex: 1 1 110px; }
+.matchName b { display: block; font-weight: 600; }
+.matchName small { color: var(--dim); font-size: 13px; }
+.matchSpools { display: flex; gap: 8px; }
+.mini { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--card); box-shadow: 0 0 0 1px #57436f; }
+.mini[aria-checked="true"] { box-shadow: 0 0 0 3px var(--p); }

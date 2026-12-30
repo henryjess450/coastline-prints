@@ -52,7 +52,22 @@ export function colorProfile(positions: Float32Array, triColors: Uint8Array, bin
   return { bins, axes };
 }
 
+/** One mesh as it sits in the file, with where it goes and its colours, for writing a new 3MF (recolour.ts). */
+export type Part3mf = {
+  /** Which thing on the plate it belongs to. */
+  item: number;
+  vertices: Float32Array;
+  triangles: Uint32Array;
+  paint: (string | null)[];
+  transform: number[];
+  /** Its filament where it isn't painted. */
+  filament: number;
+  /** Bambu's subtype: "normal_part", "negative_part" (cuts away), "modifier_part", "support_blocker", "support_enforcer". */
+  kind: string;
+};
+
 export type Parsed3mf = {
+  parts: Part3mf[];
   positions: Float32Array;
   /**
    * The same build without paint splits. Use this for mesh checks (holes,
@@ -199,8 +214,9 @@ function readSettings(files: Record<string, Uint8Array>) {
   const raw = files["Metadata/model_settings.config"] ?? files["Metadata/Slic3r_PE_model.config"];
   const objectExtruder = new Map<string, number>();
   const partExtruder = new Map<string, number>();
+  const partKind = new Map<string, string>();
   let plates: string[][] = [];
-  if (!raw) return { objectExtruder, partExtruder, plates };
+  if (!raw) return { objectExtruder, partExtruder, partKind, plates };
   const xml = strFromU8(raw);
   for (const o of xml.matchAll(/<object id="(\d+)"[^>]*>([\s\S]*?)<\/object>/g)) {
     const [, id, body] = o;
@@ -210,11 +226,13 @@ function readSettings(files: Record<string, Uint8Array>) {
     for (const p of body.matchAll(/<(?:part|volume)\b([^>]*)>([\s\S]*?)<\/(?:part|volume)>/g)) {
       const pid = attr(p[1], "id");
       const pext = p[2].match(/key="extruder" value="(\d+)"/)?.[1];
+      const kind = attr(p[1], "subtype");
+      if (pid && kind) partKind.set(`${id}/${pid}`, kind);
       if (pid && pext && Number(pext) > 0) partExtruder.set(`${id}/${pid}`, Number(pext));
     }
   }
   plates = [...xml.matchAll(/<plate>([\s\S]*?)<\/plate>/g)].map((p) => [...p[1].matchAll(/key="object_id" value="(\d+)"/g)].map((m) => m[1]));
-  return { objectExtruder, partExtruder, plates };
+  return { objectExtruder, partExtruder, partKind, plates };
 }
 
 /**
@@ -342,18 +360,20 @@ export function parse3mf(bytes: Uint8Array, plate = 1): Parsed3mf {
     if (cols.length > MAX_TRIANGLES) throw new ThreeMfError("The model has too many triangles to process.");
   };
 
-  const place = (key: string, m: Mat, topId: string, defaultFil: number, depth: number) => {
+  const parts: Part3mf[] = [];
+  const place = (key: string, m: Mat, topId: string, defaultFil: number, depth: number, item: number, kind = "normal_part") => {
     const obj = objects.get(key);
     if (!obj || depth > 16) return;
     if (obj.kind === "components") {
       for (const part of obj.parts) {
         const partId = part.ref.split("#")[1];
         const fil = settings.partExtruder.get(`${topId}/${partId}`) ?? defaultFil;
-        place(part.ref, mul(part.transform, m), topId, fil, depth + 1);
+        place(part.ref, mul(part.transform, m), topId, fil, depth + 1, item, settings.partKind.get(`${topId}/${partId}`) ?? kind);
       }
       return;
     }
     const { vertices: v, triangles: t, paint } = obj;
+    parts.push({ item, vertices: v, triangles: t, paint, transform: m, filament: defaultFil, kind });
     const at = (i: number): V3 => {
       const x = v[i * 3];
       const y = v[i * 3 + 1];
@@ -371,9 +391,9 @@ export function parse3mf(bytes: Uint8Array, plate = 1): Parsed3mf {
     }
   };
 
-  for (const item of chosen) {
+  for (const [n, item] of chosen.entries()) {
     const key = `${rootPath}#${item.id}`;
-    place(key, item.transform, item.id, settings.objectExtruder.get(item.id) ?? 1, 0);
+    place(key, item.transform, item.id, settings.objectExtruder.get(item.id) ?? 1, 0, n);
   }
   if (!cols.length) throw new ThreeMfError("This 3MF file has no triangles to print.");
 
@@ -393,6 +413,7 @@ export function parse3mf(bytes: Uint8Array, plate = 1): Parsed3mf {
   const shares: Record<number, number> = {};
   for (const n of used) shares[n] = totalArea > 0 ? Math.round(((area[n] ?? 0) / totalArea) * 10000) / 10000 : 1 / used.length;
   return {
+    parts,
     shares,
     profile: colorProfile(positions, triColors), positions, basePositions: Float32Array.from(base), triangleCount: triColors.length, triColors, filaments: readFilaments(files), used, notes };
 }

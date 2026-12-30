@@ -1,6 +1,6 @@
 /** Print pages: login, links, files, limits, progress, and prints that keep to the shop's rules. Printer, camera, slicer and other sites are faked. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 
 const fake = vi.hoisted(() => ({ idle: true, plateClear: true, started: [] as unknown[], sliced: [] as Record<string, unknown>[], seconds: 600, hold: null as Promise<void> | null, slots: [] as unknown[] }));
 vi.mock("@/lib/bambu/printer", () => ({
@@ -18,6 +18,11 @@ vi.mock("@/lib/bambu/live-camera", () => ({ livePhoto: () => photo }));
 vi.mock("@/lib/bambu/slice", async (orig) => ({
   ...(await orig<typeof import("@/lib/bambu/slice")>()),
   slicerReady: () => true,
+  sliceColours: async (model: Uint8Array, spools: { material: string; color: string }[]) => {
+    fake.sliced.push({ model, spools });
+    const filaments = spools.map((s, i) => `<filament id="${i + 1}" type="${s.material}" color="${s.color}" used_g="5"/>`).join("");
+    return zipSync({ "Metadata/slice_info.config": strToU8(`<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="600"/>${filaments}</plate></config>`), "Metadata/plate_1.gcode": strToU8("G28") });
+  },
   sliceItem: async (_m: Uint8Array, item: Record<string, unknown>, onPart?: (p: number) => void) => {
     onPart?.(0.5);
     if (fake.hold) await fake.hold;
@@ -43,6 +48,8 @@ const modelRoute = await import("@/app/api/for/[slug]/start/route");
 const printRoute = await import("@/app/api/for/[slug]/print/route");
 const cancelRoute = await import("@/app/api/for/[slug]/cancel/route");
 
+const { recolour } = await import("@/lib/model/recolour");
+const { parse3mf } = await import("@/lib/model/threemf");
 const emailRoute = await import("@/app/api/for/[slug]/email/route");
 const watchRoute = await import("@/app/api/watch/[token]/route");
 const photoRoute = await import("@/app/api/watch/[token]/photo/route");
@@ -267,6 +274,59 @@ describe("printing", () => {
     expect(await prepare(page, zip, opts)).toEqual({ choose: "file", options: ["a/head.stl", "a/tail.stl"] });
     expect(await prepare(page, zip, { ...opts, pick: "a/tail.stl" })).toHaveProperty("jobId");
     await expect(prepare(page, { name: "big.stl", bytes: cube(350) }, opts)).rejects.toThrow(/50%/);
+  });
+});
+
+describe("several colours", () => {
+  /** Three little pyramids in the file's filaments 1 (purple), 2 (white) and 4 (near black). */
+  const file = () => {
+    const part = (filament: number, x: number) => ({ item: 0, vertices: Float32Array.from([0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10]), triangles: Uint32Array.from([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]), paint: Array(4).fill(null), transform: [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0], filament, kind: "normal_part" });
+    const z = unzipSync(recolour([part(1, 0), part(2, 20), part(4, 40)], (n) => n, 1, "trio"));
+    z["Metadata/project_settings.config"] = strToU8(JSON.stringify({ filament_colour: ["#7B3FB8", "#FFFFFF", "#00FF00", "#101010"] }));
+    return { name: "trio.3mf", bytes: zipSync(z) };
+  };
+  const purple = { slot: 1, color: PURPLE }, white = { slot: 2, color: "#FFFFFF" };
+  const picked = { ...opts, colours: { "1": purple, "2": white, "4": purple } };
+
+  it("asks which spool each colour gets, listing only the ones it uses", async () => {
+    const r = await prepare(page, file(), opts);
+    expect(r).toMatchObject({ choose: "colours" });
+    if (!("choose" in r) || r.choose !== "colours") throw new Error();
+    expect(r.options.map((o) => o.n).sort()).toEqual([1, 2, 4]);
+    expect(r.options.find((o) => o.n === 2)).toMatchObject({ hex: "#FFFFFF", share: expect.closeTo(1 / 3, 2) });
+    expect(fake.sliced).toEqual([]);
+  });
+
+  it("prints with those spools, and colours on the same spool count once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-30T20:00:00Z") });
+    const r = await prepare(page, file(), picked);
+    if (!("jobId" in r)) throw new Error("no job");
+    await vi.waitFor(async () => expect((await job(r.jobId)).status).toBe("PRINTING"));
+    const { model, spools } = fake.sliced[0] as { model: Uint8Array; spools: unknown };
+    expect(spools).toEqual([{ material: "PLA", color: PURPLE }, { material: "PLA", color: "#FFFFFF" }]);
+    expect(parse3mf(model).parts.map((p) => p.filament)).toEqual([1, 2, 1]);
+    expect(fake.started).toEqual([expect.objectContaining({ amsMapping: [1, 2] })]);
+    expect((await pageStatus(page)).jobs[0].colors).toEqual([PURPLE, "#FFFFFF"]);
+  });
+
+  it("slices it as a normal print when it's all one colour", async () => {
+    for (const colours of ["one" as const, { "1": white, "2": white, "4": white }]) {
+      await prepare(page, file(), { ...opts, colours });
+      await vi.waitFor(() => expect(fake.sliced.at(-1)).toMatchObject({ material: "PLA", fileName: "Sam: trio" }));
+      await vi.waitFor(async () => expect(await db.machineJob.count({ where: { status: "PREPARING" } })).toBe(0));
+    }
+  });
+
+  it("won't mix PLA and PETG, miss a colour, or use a spool that's gone", async () => {
+    await expect(prepare(page, file(), { ...opts, colours: { "1": purple, "2": white, "4": { slot: 0, color: "#111111" } } })).rejects.toThrow(/don't stick/);
+    await expect(prepare(page, file(), { ...opts, colours: { "1": purple, "2": white } })).rejects.toThrow(/every colour/);
+    await expect(prepare(page, file(), { ...opts, colours: { "1": purple, "2": { slot: 2, color: "#FF0000" }, "4": white } })).rejects.toThrow(/just changed/);
+  });
+
+  it("checks the spools again if it's printed later", async () => {
+    const j = await db.machineJob.create({ data: { printerId: "a1-mini", title: "Sam: trio", source: "page", pageId: page.id, status: "READY", fileKey: "x", amsMapping: "[1,2]", filaments: JSON.stringify([{ id: 1, type: "PLA", color: PURPLE, grams: 5 }, { id: 2, type: "PLA", color: "#EE0000", grams: 5 }]) } });
+    expect((await pageStatus(page)).jobs[0].matched).toBe(true);
+    await expect(printIt(page, j.id, 0, null)).rejects.toThrow(/changed since you picked/);
   });
 });
 

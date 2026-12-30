@@ -1,7 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { PageStatus } from "@/lib/pages/prints";
+import { colorDistance } from "@/lib/model/colors";
+import type { FileColour, PageStatus } from "@/lib/pages/prints";
 import type { RunView } from "@/lib/pages/runs";
 import { PrintLoader } from "./PrintLoader";
 import { PrintWatch } from "./PrintWatch";
@@ -10,7 +11,7 @@ import w from "./print-watch.module.css";
 
 type Slot = PageStatus["slots"][number];
 type Job = PageStatus["jobs"][number];
-type Reply = { error?: string; jobId?: string; choose?: "file" | "plate"; options?: (string | number)[]; sentTo?: string };
+type Reply = { error?: string; jobId?: string; choose?: "file" | "plate" | "colours"; options?: (string | number)[] | FileColour[]; sentTo?: string };
 
 /** Where this page's API is: "/api/for/<slug>". */
 const Api = createContext("");
@@ -217,7 +218,7 @@ function Printer({ name }: { name: string }) {
               </button>
             ))}
           </div>
-          <NewPrint slot={picked} over={st.usage.over} begin={begin} onAdded={load} />
+          <NewPrint slot={picked} slots={st.slots} over={st.usage.over} begin={begin} onAdded={load} />
         </>
       )}
 
@@ -308,7 +309,50 @@ function Used({ u }: { u: PageStatus["usage"] }) {
   );
 }
 
-function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: string | null; begin: Begin; onAdded: () => Promise<void> }) {
+/** Each colour in the model, with the spools it can print in. Starts on the closest match. */
+export function MatchColours({ colours, slots, slot, busy, onPrint }: { colours: FileColour[]; slots: Slot[]; slot: Slot; busy: boolean; onPrint: (colours: string) => void }) {
+  // One kind of plastic per print: PLA and PETG don't stick to each other.
+  const spools = slots.filter((x) => x.usable && x.material === slot.material);
+  const closest = (hex: string | null) => (hex ? [...spools].sort((a, b) => colorDistance(a.color ?? "#888888", hex) - colorDistance(b.color ?? "#888888", hex))[0] : slot).index;
+  const [match, setMatch] = useState<Record<number, number>>(() => Object.fromEntries(colours.map((c) => [c.n, closest(c.hex)])));
+  const picks = colours.map((c) => ({ n: c.n, spool: spools.find((x) => x.index === match[c.n]) }));
+  const count = new Set(picks.map((p) => p.spool?.index)).size;
+  return (
+    <div style={{ marginTop: 20 }} role="group" aria-label="Match the colours">
+      <h3 className={s.matchTitle}>This one has {colours.length} colours</h3>
+      <p className={s.status}>Pick a spool for each. They start on the closest match.</p>
+      <div className={s.match}>
+        {colours.map((c) => (
+          <div key={c.n} className={s.matchRow}>
+            <span className={s.swatch} style={{ background: c.hex ?? "#888888" }} />
+            <span className={s.matchName}>
+              <b>{c.name}</b>
+              <small>{c.share < 0.01 ? "under 1% of it" : `${Math.round(c.share * 100)}% of it`}</small>
+            </span>
+            <span className={s.matchSpools} role="radiogroup" aria-label={`Spool for ${c.name}`}>
+              {spools.map((x) => (
+                <button key={x.index} type="button" role="radio" aria-checked={match[c.n] === x.index} aria-label={x.name} title={x.name} className={s.mini} style={{ background: x.color ?? "#888888" }} onClick={() => setMatch((m) => ({ ...m, [c.n]: x.index }))} />
+              ))}
+            </span>
+          </div>
+        ))}
+      </div>
+      <button type="button" className={`${s.go} ${s.wide}`} disabled={busy || picks.some((p) => !p.spool)} onClick={() => onPrint(JSON.stringify(Object.fromEntries(picks.map((p) => [p.n, { slot: p.spool!.index, color: p.spool!.color }]))))}>
+        {count > 1 ? `Print it in ${count} colours` : `Print it all in ${picks[0].spool?.name ?? slot.name}`}
+      </button>
+      {count > 1 && (
+        <>
+          <p className={s.status}>Changing colours takes longer and uses extra filament.</p>
+          <button type="button" className={s.quiet} disabled={busy} onClick={() => onPrint("one")}>
+            Print it all in {slot.name} instead
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; slots: Slot[]; over: string | null; begin: Begin; onAdded: () => Promise<void> }) {
   const api = useContext(Api);
   const [link, setLink] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -317,6 +361,7 @@ function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: str
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [ask, setAsk] = useState<{ kind: "file" | "plate"; options: (string | number)[]; pick?: string } | null>(null);
+  const [match, setMatch] = useState<{ colours: FileColour[]; pick?: string; plate?: string } | null>(null);
   const [drag, setDrag] = useState(false);
 
   const choose = (f: File | null | undefined) => {
@@ -324,10 +369,11 @@ function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: str
     setFile(f);
     setLink("");
     setAsk(null);
+    setMatch(null);
     setError("");
   };
 
-  const add = async (extra: { pick?: string; plate?: string } = {}) => {
+  const add = async (extra: { pick?: string; plate?: string; colours?: string } = {}) => {
     if (!slot) return;
     const form = new FormData();
     if (file) form.set("file", file);
@@ -348,7 +394,12 @@ function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: str
       return run.say({ stage: "error", percent: 0, message: r.error });
     }
     if (r.choose) run.say(null);
-    if (r.choose) return setAsk({ kind: r.choose, options: r.options ?? [], pick: extra.pick });
+    if (r.choose === "colours") {
+      setAsk(null);
+      return setMatch({ colours: r.options as FileColour[], pick: extra.pick, plate: extra.plate });
+    }
+    setMatch(null);
+    if (r.choose) return setAsk({ kind: r.choose, options: (r.options ?? []) as (string | number)[], pick: extra.pick });
     setAsk(null);
     setLink("");
     setFile(null);
@@ -377,6 +428,7 @@ function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: str
             setLink(e.target.value);
             setFile(null);
             setAsk(null);
+            setMatch(null);
           }}
         />
         <label
@@ -415,10 +467,11 @@ function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: str
             </select>
           </label>
         </div>
-        <button className={`${s.go} ${s.wide}`} disabled={busy || !!over || !slot || (!file && !link.trim())}>
+        {!match && <button className={`${s.go} ${s.wide}`} disabled={busy || !!over || !slot || (!file && !link.trim())}>
           {slot?.color && !over && <span className={s.dot} style={{ background: slot.color }} />}
           {over ? "No prints left" : slot ? `Print it in ${slot.name}` : "Pick a colour first"}
-        </button>
+        </button>}
+        {match && slot && !over && <MatchColours key={`${slot.material}${match.colours.map((c) => c.n)}`} colours={match.colours} slots={slots} slot={slot} busy={busy} onPrint={(colours) => add({ pick: match.pick, plate: match.plate, colours })} />}
         {over && <p className={s.status}>{over}</p>}
         {error && (
           <p role="alert" className={s.err}>
@@ -447,9 +500,9 @@ function JobCard({ job, slot, begin, onChange }: { job: Job; slot: Slot | null; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const again = async () => {
-    if (!slot) return;
-    const run = begin({ color: slot.color, title: job.title });
-    const r = await post(`${api}/print`, { id: job.id, slot: slot.index, color: slot.color, run: run.id });
+    if (!slot && !job.matched) return;
+    const run = begin({ color: job.matched ? job.color : slot!.color, title: job.title });
+    const r = await post(`${api}/print`, { id: job.id, slot: slot?.index ?? 0, color: slot?.color ?? null, run: run.id });
     if (r.error) run.say({ stage: "error", percent: 0, message: r.error });
   };
   const act = async (url: string, body: unknown) => {
@@ -464,7 +517,9 @@ function JobCard({ job, slot, begin, onChange }: { job: Job; slot: Slot | null; 
     <div className={`${s.card} ${s.job}`}>
       <b>{job.title}</b>
       <p>
-        {job.color && <span className={s.dot} style={{ background: job.color, display: "inline-block", verticalAlign: "-4px", marginRight: 7, borderColor: "#57436f" }} />}
+        {job.colors.map((c, i) => (
+          <span key={i} className={s.dot} style={{ background: c, display: "inline-block", verticalAlign: "-4px", marginRight: i === job.colors.length - 1 ? 7 : -5, borderColor: "#57436f" }} />
+        ))}
         {job.text}
         {job.percent !== null && ` ${job.percent}%`}
         {job.remainingMin ? `, ${mins(job.remainingMin)} left` : ""}
@@ -485,9 +540,9 @@ function JobCard({ job, slot, begin, onChange }: { job: Job; slot: Slot | null; 
       {["READY", "WAITING"].includes(job.status) && (
         <div className={s.row}>
           {job.status === "READY" && (
-            <button className={s.go} disabled={busy || !slot} onClick={again}>
-              {slot?.color && <span className={s.dot} style={{ background: slot.color }} />}
-              {slot ? `Print it in ${slot.name}` : "Pick a colour above"}
+            <button className={s.go} disabled={busy || (!slot && !job.matched)} onClick={again}>
+              {slot?.color && !job.matched && <span className={s.dot} style={{ background: slot.color }} />}
+              {job.matched ? "Print it" : slot ? `Print it in ${slot.name}` : "Pick a colour above"}
             </button>
           )}
           <button className={s.quiet} disabled={busy} onClick={() => act(`${api}/cancel`, { id: job.id })}>

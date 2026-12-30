@@ -31,6 +31,9 @@ something.
   status link; order: "on the print bed", even for short prints) and you get a notification.
 - **Filament used** counts up while a print runs (the slicer's grams times how far along it is). A stopped
   print keeps what it had used.
+- **Several colours (print pages):** a 3MF with more than one colour asks which AMS spool each one prints
+  in. All the spools must be the same kind of plastic. Colour changes wipe on a small tower at the back left,
+  so the model can be about 130 mm wide at most. Colour changes set by height (as in HueForge) aren't read.
 - **Purge line:** drawn on the plate, 3 mm in from the front edge. If a model reaches that far forward, it
   goes on the front lip instead, where Bambu puts it.
 - **Notifications:** Admin > Settings > Notifications, on each phone or computer. An iPhone needs the

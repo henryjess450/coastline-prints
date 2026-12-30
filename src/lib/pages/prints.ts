@@ -6,11 +6,12 @@ import { logError } from "@/lib/api";
 import type { PrintPage } from "@/generated/prisma/client";
 import { approveJob, attachFile, declineJob, pageWho, printerFileName, type JobFilament } from "@/lib/bambu/jobs";
 import { isIdle, printerLive, sentSoFar } from "@/lib/bambu/printer";
-import { placedStl, sliceItem, slicerReady } from "@/lib/bambu/slice";
+import { placedStl, sliceColours, sliceItem, slicerReady } from "@/lib/bambu/slice";
 import { durationLabel, whenLabel } from "@/lib/bambu/window";
 import { pushOwner } from "@/lib/notify/push";
 import { db } from "@/lib/db";
-import { isZip, parse3mf } from "@/lib/model/threemf";
+import { coloursUsed, recolour } from "@/lib/model/recolour";
+import { isZip, parse3mf, type Parsed3mf } from "@/lib/model/threemf";
 import { parseStl } from "@/lib/stl/parse";
 import { isOutOfService } from "@/lib/printers/service";
 import { usableVolume } from "@/lib/printers/fit";
@@ -99,8 +100,11 @@ function sizeOf(p: Float32Array) {
   return { x: hi[0] - lo[0], y: hi[1] - lo[1], z: hi[2] - lo[2] };
 }
 
-export type PrepareOpts = { slot: number; color: string | null; pick?: string; plate?: number; scale: number; supports: boolean | null };
-export type Prepared = { jobId: string } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] };
+export type PrepareOpts = { slot: number; color: string | null; pick?: string; plate?: number; scale: number; supports: boolean | null; /** Which spool each of the file's colours prints in, or "one" for all of it in `slot`. */ colours?: "one" | Record<string, SpoolPick> };
+type SpoolPick = { slot: number; color: string | null };
+/** One of the colours in a file: its number there, what it looks like, and how much of the surface it covers. */
+export type FileColour = { n: number; hex: string | null; name: string; share: number };
+export type Prepared = { jobId: string } | { choose: "colours"; options: FileColour[] } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] };
 
 /**
  * Checks the file, then in the background slices it and sends it to the
@@ -119,9 +123,10 @@ export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, 
   if (info.plates > 1 && !o.plate) return { choose: "plate", options: Array.from({ length: Math.min(info.plates, 36) }, (_, i) => i + 1) };
 
   let positions: Float32Array;
+  let project: Parsed3mf | null = null;
   try {
-    // One colour per print, so any painted colours in the file are left out.
-    positions = isZip(chosen.bytes) ? parse3mf(chosen.bytes, o.plate ?? 1).positions : parseStl(chosen.bytes).positions;
+    project = isZip(chosen.bytes) ? parse3mf(chosen.bytes, o.plate ?? 1) : null;
+    positions = project ? project.positions : parseStl(chosen.bytes).positions;
   } catch (err) {
     throw new PageError(err instanceof Error ? err.message : "That file couldn't be read.");
   }
@@ -132,30 +137,70 @@ export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, 
   if (!(most > 0) || !Number.isFinite(most)) throw new PageError("That model is empty or flat.");
   if (scale > most + 1e-6) throw new PageError(`Too big for the printer at ${o.scale}%. The most that fits is ${Math.floor(most * 100)}%.`);
 
+  const colours = project ? coloursUsed(project.parts) : [];
+  if (colours.length > 1 && !o.colours) return { choose: "colours", options: fileColours(project!, colours, material) };
+  const match = colours.length > 1 && o.colours && o.colours !== "one" ? await matchSpools(project!, colours, o.colours) : null;
+
   if ((await db.machineJob.count({ where: { pageId: page.id, status: { in: ["PREPARING", "READY", "WAITING"] } } })) >= 5) throw new PageError("You have 5 prints lined up already. Remove one first.");
   if (await db.machineJob.findFirst({ where: { pageId: page.id, status: "PREPARING", createdAt: { gte: new Date(Date.now() - STUCK_MS) } } })) throw new PageError("Still slicing the last one. Give it a minute.");
   const title = `${page.name}: ${clean(chosen.name) || clean(file.name) || "print"}${info.plates > 1 ? ` (plate ${o.plate})` : ""}`.slice(0, 60);
-  const job = await db.machineJob.create({ data: { printerId: PRINTER, title, source: SOURCE, pageId: page.id, status: "PREPARING" } });
+  const job = await db.machineJob.create({ data: { printerId: PRINTER, title, source: SOURCE, pageId: page.id, status: "PREPARING", amsMapping: match && match.spools.length > 1 ? JSON.stringify(match.spools.map((s) => s.slot)) : null } });
 
   const same = { unitFactor: 1, scaleX: scale, scaleY: scale, scaleZ: scale, orientation: 0 };
-  const stl = placedStl(positions, same);
+  const supports = o.supports ?? info.supports;
+  // Every colour on the same spool is just a one-colour print.
+  const one = match ? match.spools[0] : { slot: o.slot, color: o.color, material };
+  const make = match && match.spools.length > 1
+    ? ((model) => () => sliceColours(model, match.spools.map((s) => ({ material: s.material, color: s.color })), { quality: "standard", supports }, (part) => report("slice", part)))(recolour(project!.parts, match.to, scale, clean(chosen.name) || "print"))
+    : ((stl) => () => sliceItem(stl, { ...same, scaleX: 1, scaleY: 1, scaleZ: 1, fileName: title, quantity: 1, material: one.material, quality: "standard", supports }, (part) => report("slice", part)))(placedStl(positions, same));
   report("slice", 0);
   void (async () => {
     try {
-      const bytes = await sliceItem(stl, { ...same, scaleX: 1, scaleY: 1, scaleZ: 1, fileName: title, quantity: 1, material, quality: "standard", supports: o.supports ?? info.supports }, (part) => report("slice", part));
+      const bytes = await make();
       await db.machineJob.updateMany({ where: { id: job.id, status: "PREPARING" }, data: { ...(await attachFile(job.id, bytes)), status: "READY" } });
     } catch (err) {
       logError("page:slice", err);
-      const error = "OrcaSlicer couldn't slice this one. Try another file, or a different size.";
+      const error = match && match.spools.length > 1 ? "OrcaSlicer couldn't slice this in several colours. They need room for a small tower next to the model, so try it smaller, or all in one colour." : "OrcaSlicer couldn't slice this one. Try another file, or a different size.";
       await db.machineJob.update({ where: { id: job.id }, data: { status: "FAILED", error } });
       return report("error", 0, error);
     }
-    await sendIt(page, job.id, o.slot, o.color, report);
+    await sendIt(page, job.id, one.slot, one.color, report);
   })().catch((err) => {
     logError("page:run", err);
     report("error", 0, "Something went wrong. Try again.");
   });
   return { jobId: job.id };
+}
+
+/** The file's colours to choose spools for, most of it first. */
+function fileColours(project: Parsed3mf, used: number[], material: string): FileColour[] {
+  return used
+    .map((n) => {
+      const hex = project.filaments[n - 1]?.hex ?? null;
+      return { n, hex, name: hex ? colourName(hex, material) : `Colour ${n}`, share: project.shares[n] ?? 0 };
+    })
+    .sort((a, b) => b.share - a.share);
+}
+
+/** Checks the spools picked for each colour, and numbers them for the slicer (colours on the same spool share one). */
+async function matchSpools(project: Parsed3mf, used: number[], picks: Record<string, SpoolPick>) {
+  const spools: { slot: number; color: string; material: MaterialId }[] = [];
+  const ids = new Map<number, number>();
+  for (const n of used) {
+    const p = picks[n];
+    if (!p) throw new PageError("Pick a spool for every colour.");
+    let i = spools.findIndex((s) => s.slot === p.slot);
+    if (i < 0) {
+      const s = await spool(p.slot);
+      if (s.color !== p.color) throw new PageError("The spools just changed. Check the colours and press print again.");
+      i = spools.push({ slot: p.slot, color: s.color ?? "#888888", material: await spoolMaterial(p.slot) }) - 1;
+    }
+    ids.set(n, i + 1);
+  }
+  if (new Set(spools.map((s) => s.material)).size > 1) throw new PageError("PLA and PETG don't stick to each other. Pick spools of the same kind.");
+  // A colour that's only on the inside prints in whichever covers most of the outside.
+  const most = ids.get([...used].sort((a, b) => (project.shares[b] ?? 0) - (project.shares[a] ?? 0))[0])!;
+  return { spools, to: (n: number) => ids.get(n) ?? most };
 }
 
 const STUCK_MS = 12 * 60_000;
@@ -183,11 +228,25 @@ export async function printIt(page: PrintPage, jobId: string, slot: number, colo
   const job = await mine(page, jobId);
   if (!job || job.status !== "READY") throw new PageError("That print isn't ready.");
   if (await isOutOfService(PRINTER)) throw new PageError("The printer is out of service right now.");
+  const files = JSON.parse(job.filaments) as JobFilament[];
+  if (job.amsMapping) {
+    // Several colours: the spools were picked with the model, and must still be there.
+    const slots = JSON.parse(job.amsMapping) as number[];
+    for (const f of files) {
+      const s = await spool(slots[f.id - 1]);
+      if ((s.color ?? "#888888").toUpperCase() !== f.color.toUpperCase() || materialOf(s.type) !== materialOf(f.type)) throw new PageError("The spools changed since you picked them. Remove this one and add it again.");
+    }
+    return go(page, jobId, slots);
+  }
   const s = await spool(slot);
   if (s.color !== color) throw new PageError("The spools just changed. Check the colour and press print again.");
-  const slicedFor = (JSON.parse(job.filaments) as JobFilament[])[0]?.type;
+  const slicedFor = files[0]?.type;
   if (slicedFor && materialOf(slicedFor) !== materialOf(s.type)) throw new PageError(`This was sliced for ${slicedFor}, and that spool is ${s.type}. Pick a ${slicedFor} colour, or add the model again.`);
-  const r = await withTurn(page, jobId, () => approveJob(jobId, [slot]));
+  return go(page, jobId, [slot]);
+}
+
+async function go(page: PrintPage, jobId: string, slots: number[]) {
+  const r = await withTurn(page, jobId, () => approveJob(jobId, slots));
   if ("refused" in r) throw new PageError(r.refused);
   if (!r.result.ok) throw new PageError(r.result.error);
   // Started ones tell you themselves (jobs.ts).
@@ -244,7 +303,7 @@ export async function pageStatus(page: PrintPage) {
     printer: !live.online ? ("offline" as const) : out ? ("out" as const) : busy ? ("busy" as const) : ("free" as const),
     // Not whose print it is or what: that could be a customer's.
     remainingMin: busy ? live.remainingMin : null,
-    slots: live.online ? live.slots.map((s) => ({ index: s.index, label: s.label, empty: s.empty, color: s.color, type: s.type, name: s.empty ? "Empty" : s.color ? colourName(s.color, s.type) : s.name, remain: s.remain, usable: !s.empty && !!materialOf(s.type) })) : [],
+    slots: live.online ? live.slots.map((s) => ({ index: s.index, label: s.label, empty: s.empty, color: s.color, type: s.type, name: s.empty ? "Empty" : s.color ? colourName(s.color, s.type) : s.name, remain: s.remain, usable: !s.empty && !!materialOf(s.type), material: materialOf(s.type) })) : [],
     jobs: jobs.map((j) => {
       const printing = j.status === "PRINTING";
       const later = j.startAfter && j.startAfter > new Date() ? whenLabel(j.startAfter) : null;
@@ -259,8 +318,11 @@ export async function pageStatus(page: PrintPage) {
         FAILED: j.startedAt ? "The print stopped" : (j.error ?? "Didn't work"),
         CANCELLED: "Stopped",
       };
-      const type = (JSON.parse(j.filaments) as JobFilament[])[0]?.type ?? null;
-      const slot = j.amsMapping ? (JSON.parse(j.amsMapping) as number[])[0] : null;
+      const files = JSON.parse(j.filaments) as JobFilament[];
+      const type = files[0]?.type ?? null;
+      const slots = j.amsMapping ? (JSON.parse(j.amsMapping) as number[]) : [];
+      // What was loaded when it started, or what's there now.
+      const spools = j.spools ? (JSON.parse(j.spools) as ({ color: string | null } | null)[]) : slots.map((n) => live.slots.find((s) => s.index === n) ?? null);
       return {
         id: j.id,
         watch: ["WAITING", "STARTING", "PRINTING"].includes(j.status) ? watchToken(j.id) : null,
@@ -270,7 +332,10 @@ export async function pageStatus(page: PrintPage) {
         time: j.printSeconds ? durationLabel(j.printSeconds) : null,
         grams: j.grams ? Math.round(j.grams) : null,
         material: type,
-        color: slot === null ? null : ((j.spools ? (JSON.parse(j.spools) as ({ color: string | null } | null)[])[0]?.color : live.slots.find((s) => s.index === slot)?.color) ?? null),
+        color: spools[0]?.color ?? null,
+        colors: spools.flatMap((s) => (s?.color ? [s.color] : [])),
+        /** Its spools were picked with the model, so there's nothing left to choose. */
+        matched: j.status === "READY" && slots.length > 1,
         percent: printing ? Math.min(100, Math.max(0, live.percent)) : null,
         remainingMin: printing ? live.remainingMin : null,
       };
