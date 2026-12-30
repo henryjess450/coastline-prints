@@ -49,8 +49,10 @@ sum() { tr -d '\r' | shasum -a 256 | cut -d' ' -f1; }
 ssh -T "$PC" 'docker run --rm --entrypoint cat coastline-prints-app:base /app/Dockerfile' | tr -d '\r' > "$WORK/base.Dockerfile"
 system() { grep '^FROM .* AS base' "$1"; sed -n '/^# 3\. /,$p' "$1" | grep -v '^#'; }
 [ "$(system "$WORK/base.Dockerfile")" = "$(system Dockerfile)" ] || stop "the Dockerfile's system part (OrcaSlicer, its libraries or Node) changed. This command only sends the site and its packages, so the base image has to be made again by hand."
+ssh -T "$PC" 'docker run --rm --entrypoint cat coastline-prints-app:base /app/package-lock.json' | tr -d '\r' > "$WORK/base-lock.json"
 LOCK=$(sum < package-lock.json)
-HAS=$(ssh -T "$PC" 'docker run --rm --entrypoint cat coastline-prints-app:base /app/package-lock.json' | sum)
+HAS=$(sum < "$WORK/base-lock.json")
+[ "$LOCK" = "$HAS" ] && LOCK=base || LOCK="changed-$LOCK"
 SENT=$(sed -n 's/^modules //p' "$WORK/pc")
 
 if ! docker info >/dev/null 2>&1; then
@@ -78,19 +80,24 @@ docker rm -f coastline-try >/dev/null
 
 say "4. Sending it to the PC"
 docker run --rm coastline-ship tar -cz --exclude=./node_modules --exclude=./.next/cache . > "$WORK/send/app.tar.gz"
-if [ "$LOCK" = "$HAS" ]; then
-  tar -czf "$WORK/send/modules.tar.gz" -T /dev/null   # the base already has these packages
-  LOCK=base
-fi
 if [ "$LOCK" != "$SENT" ]; then
-  if [ "$LOCK" != base ]; then
-    echo "   Packages changed, so getting the PC's version of them"
+  # Only the packages that differ from the base: unpacking all of them needs more memory than the PC has.
+  : > "$WORK/send/changed.txt"
+  if [ "$LOCK" = base ]; then
+    tar -czf "$WORK/send/modules.tar.gz" -T /dev/null
+  else
+    node scripts/deploy/changed.mjs "$WORK/base-lock.json" package-lock.json > "$WORK/send/changed.txt"
+    echo "   Packages changed ($(wc -l < "$WORK/send/changed.txt" | tr -d ' ')), so getting the PC's version of them"
     docker build --progress plain --platform linux/amd64 --target deps -t coastline-ship-modules "$WORK/src" > "$WORK/build.log" 2>&1 || { tail -30 "$WORK/build.log"; stop "the packages didn't install. The live site hasn't changed."; }
-    docker run --rm --platform linux/amd64 coastline-ship-modules tar -cz ./node_modules > "$WORK/send/modules.tar.gz"
+    # Some are only for other kinds of computer, so they aren't there.
+    docker run --rm -i --platform linux/amd64 coastline-ship-modules sh -c 'while read -r d; do [ -e "$d" ] && echo "$d"; done > /tmp/list; tar -cz -T /tmp/list' < "$WORK/send/changed.txt" > "$WORK/send/modules.tar.gz"
+    SIZE=$(($(wc -c < "$WORK/send/modules.tar.gz") / 1000000))
+    echo "   $SIZE MB"
+    [ "$SIZE" -le 80 ] || stop "that's too many changed packages for the PC to unpack ($SIZE MB). The live site hasn't changed. Make a new base image first."
   fi
   # Forget which packages were there first, so a cut-off copy is never mistaken for a good one.
   ssh -T "$PC" 'if (Test-Path C:\coastline-ship\modules.txt) { Remove-Item C:\coastline-ship\modules.txt }; exit 0'
-  scp -q "$WORK/send/modules.tar.gz" "$PC:C:/coastline-ship/"
+  scp -q "$WORK/send/modules.tar.gz" "$WORK/send/changed.txt" "$PC:C:/coastline-ship/"
 fi
 scp -q "$WORK/send/app.tar.gz" "$PC:C:/coastline-ship/"
 
