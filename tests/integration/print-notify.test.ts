@@ -35,6 +35,12 @@ describe("print notifications", () => {
     expect((await db.order.findUnique({ where: { id: order.id } }))!.status).toBe("PRINTING");
   });
 
+  it("sends it for a short print too, if it had to wait in the queue", async () => {
+    const { order } = await orderWithJob(20 * 60);
+    await notifyPrintStarted(order.id, true);
+    expect(await emails(order.id, "on-print-bed")).toBe(1);
+  });
+
   it("waits for every plate, and says nothing when one failed", async () => {
     const { order, job } = await orderWithJob(3600);
     const other = await db.machineJob.create({ data: { printerId: "a1-mini", title: "t2", source: "order", orderId: order.id, orderItemId: job.orderItemId, status: "WAITING" } });

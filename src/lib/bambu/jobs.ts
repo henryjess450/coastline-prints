@@ -15,6 +15,7 @@ import { isIdle, printerLive, removeFromPrinter, startOnPrinter, uploadToPrinter
 import { readSliced, type SlicedPlate } from "./sliced";
 import { sliceItem, SlicerNotSetUp } from "./slice";
 import { forgetPlateOk, plateOk, savePlateOk } from "./plate-ok";
+import { livePercent } from "./filament-log";
 import { checkWindow, clockLabel, whenLabel } from "./window";
 import { pushOwner } from "@/lib/notify/push";
 
@@ -283,6 +284,8 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
     const job = await db.machineJob.findUnique({ where: { id: jobId } });
     if (!job || job.status !== "WAITING" || !job.fileKey) return "later";
     if (job.startAfter && job.startAfter > new Date()) return "later";
+    // It sat in the queue (for the morning, the printer or the plate), so they aren't watching for it any more.
+    const waited = !!job.startAfter || !!job.error || (!!job.approvedAt && Date.now() - job.approvedAt.getTime() > 60_000);
     if (await isOutOfService(job.printerId)) return "later";
     if (!opts.anyTime && !job.anyTime && job.source !== "upload") {
       const w = checkWindow(job.printSeconds ?? 0);
@@ -322,8 +325,9 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
       await db.machineJob.update({ where: { id: jobId }, data: { status: "PRINTING", startedAt: new Date(), error: null } });
       await forgetPlateOk(job.printerId); // it isn't clear now
       const who = await pageWho(job);
-      if (who) await pushOwner({ title: `${who.name} is printing`, body: `${who.what}${job.printSeconds ? `. Done around ${clockLabel(new Date(Date.now() + job.printSeconds * 1000))}` : ""}`, url: PRINT_NOW, tag: `print-${jobId}` }, `push:started:${jobId}`);
-      if (job.orderId) await notifyPrintStarted(job.orderId).catch((err) => logError("machine:notify-start", err));
+      if (who || waited) await pushOwner({ title: who ? `${who.name} is printing` : "A queued print started", body: `${who?.what ?? job.title}${job.printSeconds ? `. Done around ${clockLabel(new Date(Date.now() + job.printSeconds * 1000))}` : ""}`, url: PRINT_NOW, tag: `print-${jobId}` }, `push:started:${jobId}`);
+      if (who && waited) await db.outboxJob.create({ data: { kind: "email", template: "print-started", payload: JSON.stringify({ orderId: "", jobId }), dedupeKey: `print-started:${jobId}` } }).catch((err) => logError("machine:email-start", err));
+      if (job.orderId) await notifyPrintStarted(job.orderId, waited).catch((err) => logError("machine:notify-start", err));
       return "started";
     } catch (err) {
       logError("machine:start", err);
@@ -470,6 +474,8 @@ export async function machineTick() {
       await db.machineJob.update({ where: { id: j.id }, data: { status: "FAILED", finishedAt: new Date(), error: why } });
       await printProblem(j.id, "failed", why, live.percent);
     } else {
+      const at = livePercent(live);
+      if (at !== null && at > (j.printedPercent ?? 0)) await db.machineJob.update({ where: { id: j.id }, data: { printedPercent: at } });
       if (live.printError) await printProblem(j.id, "error", `error ${live.printError}${live.state === "PAUSE" ? " (it's paused)" : ""}.`, live.percent);
       // Same percent for 30 minutes while it says it's running: stuck. (Pauses don't count.)
       if (live.percent !== watch.percent || live.state !== "RUNNING") Object.assign(watch, { percent: live.percent, since: Date.now() });

@@ -191,10 +191,10 @@ async function deliver(kind: string, template: string, payload: Payload, jobId: 
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }
-  if (kind === "email" && template === "print-watch") {
-    // A print page's "Email me with a status page".
+  if (kind === "email" && (template === "print-watch" || template === "print-started")) {
+    // A print page's "Email me with a status page", or their queued print started.
     const { buildWatchEmail } = await import("@/lib/pages/watch-email");
-    const email = await buildWatchEmail(payload.jobId ?? "");
+    const email = await buildWatchEmail(payload.jobId ?? "", template === "print-started");
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }

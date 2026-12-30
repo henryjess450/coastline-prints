@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
  * Tells customers their order is printing, without flooding them:
  *  - at most one "on the print bed" and one "printed" email per order, however many plates or copies it has;
  *  - "on the print bed" goes out when the first plate starts, and is skipped when the whole order prints in
- *    under 45 minutes (the "printed" email follows so soon that one email is plenty);
+ *    under 45 minutes (the "printed" email follows so soon that one email is plenty), unless it waited in the queue;
  *  - "printed" goes out only when every custom print in the order has finished on a connected printer;
  *    a part you print some other way means you'll send the next email yourself (Ready);
  *  - nothing goes out if you already moved the order past that step, and "printed" waits for 8 am
@@ -36,14 +36,14 @@ export function afterQuietHours(now = new Date()): Date {
   return new Date(now.getTime() + (hoursToGo * 60 - minutes) * 60_000);
 }
 
-/** A plate for this order just started printing. */
-export async function notifyPrintStarted(orderId: string) {
+/** A plate for this order just started printing. `waited`: it was in the queue first. */
+export async function notifyPrintStarted(orderId: string, waited = false) {
   const order = await db.order.findUnique({ where: { id: orderId }, select: { status: true, customerEmail: true } });
   // Already Printing or further along: they've heard (or you're handling it).
   if (!order || !["PAID", "QUEUED"].includes(order.status)) return;
   const jobs = await db.machineJob.findMany({ where: { orderId, status: { in: NOT_STARTED } }, select: { printSeconds: true } });
   const seconds = jobs.reduce((n, j) => n + (j.printSeconds ?? 0), 0);
-  const email = !!order.customerEmail && seconds >= SHORT_SECONDS;
+  const email = !!order.customerEmail && (waited || seconds >= SHORT_SECONDS);
 
   await db.$transaction(async (tx) => {
     const moved = await tx.order.updateMany({ where: { id: orderId, status: order.status }, data: { status: "PRINTING" } });

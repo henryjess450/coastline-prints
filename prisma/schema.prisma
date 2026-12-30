@@ -829,6 +829,8 @@ model MachineJob {
   approvedAt  DateTime?
   startedAt   DateTime?
   finishedAt  DateTime?
+  /// How far it got (0 to 100), saved each minute, so a stopped print still counts the filament it used.
+  printedPercent Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

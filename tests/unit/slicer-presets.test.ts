@@ -13,6 +13,9 @@ describe("slicer presets", () => {
     expect(start).toMatch(/judge_flag g29_before_print_flag\nM622 J1[\s\S]*?G29 A1/);
     expect(start).not.toMatch(/^G29( |$)/m); // never levels unconditionally
     expect(start).not.toMatch(/Y200/); // past the A1 Mini's plate
+    // The purge line is on the plate, unless the model reaches that far forward.
+    expect(start).toContain("G0 X68 Y{if first_layer_print_min[1] > 7}3{else}-2.5{endif} F30000");
+    expect(start).not.toMatch(/^G0 X68 Y-2\.5/m);
     expect(end).toMatch(/G392 S0/);
     expect(change).toMatch(/A1mini/);
   });

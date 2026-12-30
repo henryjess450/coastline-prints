@@ -79,7 +79,7 @@ export const onPrintBedEmail = defineEmail({
   name: "On the print bed",
   group: "Orders",
   to: "Customer",
-  when: "Once per order, when the first print for it starts on a connected printer. Skipped for prints under 45 minutes (they get only the \"printed\" email).",
+  when: "Once per order, when the first print for it starts on a connected printer. Skipped for prints under 45 minutes that didn't have to wait in the queue (they get only the \"printed\" email).",
   vars: { ...orderVars, hours: "Roughly how long it takes, like \"about 3 h 20 min\"" },
   fields: {
     subject: { label: "Subject", default: "Your order {orderNumber} is on the print bed!" },

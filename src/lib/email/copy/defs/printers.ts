@@ -100,4 +100,19 @@ export const printWatchEmail = defineEmail({
   },
 });
 
-export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail];
+export const printStartedEmail = defineEmail({
+  key: "print-started",
+  name: "Queued print started",
+  group: "Printers",
+  to: "Whoever the print page is for",
+  when: "When a print from their print page starts after waiting in the queue (for the morning, the printer or a clear plate). Goes to the address in Admin > Print pages, once per print.",
+  vars: { name: "Who the page is for", title: "The print" },
+  fields: {
+    subject: { label: "Subject", default: "{title} just started printing" },
+    heading: { label: "Heading", default: "It's your turn, {name}!" },
+    body: { label: "Body", default: "{title} just started printing. Watch it on the print bed, and see how far along it is and when it should be done.", long: true },
+    button: { label: "Button", default: "Watch it print" },
+  },
+});
+
+export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail, printStartedEmail];

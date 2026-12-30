@@ -29,7 +29,7 @@ export type JobRow = {
   at: string;
 };
 
-type Live = { configured: boolean; online: boolean; state: string; percent: number; remainingMin: number; job: string; slots: Slot[]; loaded: number | null; error: string | null; plateClear?: boolean };
+type Live = { configured: boolean; online: boolean; state: string; percent: number; remainingMin: number; job: string; slots: Slot[]; loaded: number | null; error: string | null; plateClear?: boolean; filament?: FilamentMonth[] };
 type Area = { x: number; y: number; w: number; h: number };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -257,7 +257,7 @@ export function PrintNowPanel(p: {
         )}
       </section>
 
-      <FilamentUsed months={p.filament} />
+      <FilamentUsed months={live?.filament ?? p.filament} />
     </div>
   );
 }

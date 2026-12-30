@@ -1,7 +1,7 @@
 import "server-only";
 import { pickup } from "@config/pickup";
 import type { PrintPage } from "@/generated/prisma/client";
-import { filamentByMonth } from "@/lib/bambu/filament-log";
+import { filamentByMonth, filamentTotal } from "@/lib/bambu/filament-log";
 import { shopTime } from "@/lib/bambu/window";
 import { db } from "@/lib/db";
 
@@ -28,10 +28,10 @@ export async function usage(page: Limits, now = new Date()) {
   const [total, thisMonth, grams, months] = await Promise.all([
     db.machineJob.count({ where: { ...mine, status: { in: COUNTS } } }),
     db.machineJob.count({ where: { ...mine, status: { in: COUNTS }, approvedAt: { gte: m.start } } }),
-    db.machineJob.aggregate({ where: { ...mine, status: "DONE" }, _sum: { grams: true } }),
+    filamentTotal(page.id),
     filamentByMonth(6, now, page.id),
   ]);
-  return { total, thisMonth, maxPrints: page.maxPrints, maxPerMonth: page.maxPerMonth, month: m.label, resets: m.resets, grams: Math.round(grams._sum.grams ?? 0), gramsThisMonth: months[0]?.total ?? 0, months };
+  return { total, thisMonth, maxPrints: page.maxPrints, maxPerMonth: page.maxPerMonth, month: m.label, resets: m.resets, grams, gramsThisMonth: months[0]?.total ?? 0, months };
 }
 
 /** Prints being told to start right now, in order, so two at once can't both take the last turn. */

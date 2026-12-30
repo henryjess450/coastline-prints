@@ -127,6 +127,28 @@ describe("print it anyway, past the cutoff", () => {
   });
 });
 
+describe("a queued print starting", () => {
+  it("notifies you, but not when you just pressed Go", async () => {
+    const device = await db.pushDevice.create({ data: { endpoint: "https://push.test/queue", p256dh: "k", auth: "a", label: "iPhone" } });
+    const told = (id: string) => db.outboxJob.count({ where: { dedupeKey: `push:started:${id}` } });
+    const now = await createUploadJob("a1-mini", "now.gcode.3mf", sliced(600));
+    await approveJob(now.id, [0], { anyTime: true });
+    expect(await told(now.id)).toBe(0);
+
+    fake.idle = false;
+    const next = await createUploadJob("a1-mini", "next.gcode.3mf", sliced(600));
+    await approveJob(next.id, [0], { anyTime: true });
+    await db.machineJob.update({ where: { id: now.id }, data: { status: "DONE" } });
+    await db.machineJob.update({ where: { id: next.id }, data: { approvedAt: new Date(Date.now() - 3600_000) } });
+    fake.idle = true;
+    await sayPlateClear("a1-mini");
+    expect((await db.machineJob.findUnique({ where: { id: next.id } }))!.status).toBe("PRINTING");
+    expect(await told(next.id)).toBe(1);
+    await db.outboxJob.deleteMany({ where: { kind: "push" } });
+    await db.pushDevice.delete({ where: { id: device.id } });
+  });
+});
+
 describe('"The plate is clear"', () => {
   const file = () => createUploadJob("a1-mini", "next.gcode.3mf", sliced(600));
 

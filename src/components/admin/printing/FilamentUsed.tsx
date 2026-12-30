@@ -22,7 +22,7 @@ export function FilamentUsed({ months }: { months: FilamentMonth[] }) {
         </div>
       </div>
       <p className="text-sm text-muted">
-        {m.total ? `${(m.total / 1000).toFixed(2)} kg in ${m.label}` : `Nothing finished yet in ${m.label}`}. Counts prints sent from this site; ones started on the printer itself aren&apos;t in here.
+        {m.total ? `${(m.total / 1000).toFixed(2)} kg in ${m.label}` : `Nothing used yet in ${m.label}`}. Updates while it prints. Counts prints sent from this site; ones started on the printer itself aren&apos;t in here.
       </p>
       {m.rows.length > 0 && (
         <ul className="mt-3 space-y-2">

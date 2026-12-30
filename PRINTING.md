@@ -27,6 +27,12 @@ something.
   start routine still does a few seconds of vibration check; there's no switch for that.)
 - **Presets:** `slicer/presets` is the A1 Mini's own routines on the Textured PEI Plate, made by
   `scripts/slicer/presets.mjs`. For another plate, change `curr_bed_type` there.
+- **Queued prints:** when a print that had to wait starts, its owner gets an email (print page: the live
+  status link; order: "on the print bed", even for short prints) and you get a notification.
+- **Filament used** counts up while a print runs (the slicer's grams times how far along it is). A stopped
+  print keeps what it had used.
+- **Purge line:** drawn on the plate, 3 mm in from the front edge. If a model reaches that far forward, it
+  goes on the front lip instead, where Bambu puts it.
 - **Notifications:** Admin > Settings > Notifications, on each phone or computer. An iPhone needs the
   admin added to its Home Screen first (Safari > Share > Add to Home Screen) and opened from there.
 - **Clear plate only:** before anything starts, the site takes a picture with

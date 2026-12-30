@@ -210,6 +210,47 @@ describe("printing", () => {
     await db.pushDevice.deleteMany({});
   });
 
+  it("emails them when a print that waited starts, with the live link, but not one that starts right away", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-30T20:00:00Z") });
+    page = await db.printPage.update({ where: { id: page.id }, data: { email: "sam@example.com" } });
+    const mails = (id: string) => db.outboxJob.count({ where: { dedupeKey: `print-started:${id}` } });
+    const now = await make();
+    await printIt(page, now, 1, PURPLE);
+    expect((await job(now)).status).toBe("PRINTING");
+    expect(await mails(now)).toBe(0);
+
+    // The next one is behind it: nothing yet, then an email when its turn comes.
+    const next = await make();
+    await printIt(page, next, 1, PURPLE);
+    expect((await job(next)).status).toBe("WAITING");
+    expect(await mails(next)).toBe(0);
+    await db.machineJob.update({ where: { id: now }, data: { status: "DONE" } });
+    vi.setSystemTime(new Date("2026-12-30T20:30:00Z"));
+    await sayPlateClear("a1-mini");
+    expect((await job(next)).status).toBe("PRINTING");
+    expect(await mails(next)).toBe(1);
+    const mail = (await buildWatchEmail(next, true))!;
+    expect(mail).toMatchObject({ to: "sam@example.com", subject: "dragon just started printing" });
+    expect(mail.html).toContain(`/watch/${auth.watchToken(next)}`);
+    await db.machineJob.update({ where: { id: next }, data: { status: "CANCELLED" } });
+    expect(await buildWatchEmail(next, true)).toBeNull();
+  });
+
+  it("counts filament while it prints, and keeps what a stopped print used", async () => {
+    const add = (status: string, grams: number, printedPercent: number | null) =>
+      db.machineJob.create({ data: { printerId: "a1-mini", title: "x", source: "page", pageId: page.id, status, grams, printedPercent, filaments: JSON.stringify([{ id: 1, type: "PLA", color: "#FFFFFF", grams }]), startedAt: new Date(), finishedAt: status === "PRINTING" ? null : new Date() } });
+    await add("DONE", 10, 97);
+    await add("CANCELLED", 100, 25);
+    await add("CANCELLED", 100, null); // stopped before this was counted
+    expect(await usage(page)).toMatchObject({ grams: 35, gramsThisMonth: 35 });
+    await add("PRINTING", 50, 10);
+    // Getting ready: the printer still shows the last print's percent, so go by what's saved.
+    expect(await usage(page)).toMatchObject({ grams: 40, gramsThisMonth: 40 });
+    fake.idle = false; // printing, 40% done
+    expect(await usage(page)).toMatchObject({ grams: 55, gramsThisMonth: 55 });
+    expect((await pageStatus(page)).usage.grams).toBe(55);
+  });
+
   it("only touches the page's own prints and doesn't show anyone else's", async () => {
     const other = await db.printPage.create({ data: { slug: "alex", name: "Alex" } });
     const theirs = await db.machineJob.create({ data: { printerId: "a1-mini", title: "Alex: secret", source: "page", pageId: other.id, status: "WAITING", amsMapping: "[0]" } });

@@ -65,7 +65,12 @@ function write(file, name, extra = {}) {
 
 mkdirSync(out, { recursive: true });
 const machine = find("machine", /^Bambu Lab A1 mini 0\.4 nozzle$/);
-write("machine.json", machine);
+// Bambu draws the purge line at Y-2.5, on the plate's front lip and outside the print area. Draw it on the
+// plate, unless the model (or its brim) comes that far forward: the line is about 4 mm wide.
+const LINE = "G0 X68 Y-2.5 F30000";
+const start = flat(machine).machine_start_gcode;
+if (start.split(LINE).length !== 2) throw new Error("Bambu's purge line moved. Check machine_start_gcode and update LINE.");
+write("machine.json", machine, { machine_start_gcode: start.replace(LINE, "G0 X68 Y{if first_layer_print_min[1] > 7}3{else}-2.5{endif} F30000") });
 // The plate the A1 Mini comes with. Orca assumes a Cool Plate otherwise: a 35° bed PLA won't stick to, and no PETG at all.
 const plate = { curr_bed_type: "Textured PEI Plate" };
 // Qualities from config/pricing.ts.

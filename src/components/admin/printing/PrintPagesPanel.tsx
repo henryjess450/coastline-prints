@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { deletePageAction, saveMakerworldTokenAction, savePageAction, type PageInput } from "@/app/admin/page-actions";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -15,6 +15,12 @@ const quiet = "min-h-8 text-sm text-muted underline-offset-4 hover:text-fg hover
 
 export function PrintPagesPanel({ pages, makerworld }: { pages: PageRow[]; makerworld: { savedAt: string | null } | null }) {
   const [adding, setAdding] = useState(false);
+  // Filament and print counts keep up while something prints. What you're typing stays put.
+  const router = useRouter();
+  useEffect(() => {
+    const t = setInterval(() => document.hidden || router.refresh(), 10_000);
+    return () => clearInterval(t);
+  }, [router]);
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
