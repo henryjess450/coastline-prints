@@ -14,7 +14,8 @@
     "postinstall": "prisma generate",
     "setup": "npm ci && prisma migrate deploy && next build",
     "db:deploy": "prisma migrate deploy",
-    "backup": "node scripts/backup.mjs"
+    "backup": "node scripts/backup.mjs",
+    "deploy": "scripts/deploy/deploy.sh"
   },
   "dependencies": {
     "@elgato-stream-deck/webhid": "^7.9.0",

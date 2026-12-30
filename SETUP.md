@@ -119,7 +119,7 @@ email Interac sends you and confirms the order on its own, usually within a minu
    ETRANSFER_IMAP_USER="henryjess450@gmail.com"  # the inbox the Interac emails land in
    ETRANSFER_IMAP_PASSWORD="abcd efgh ijkl mnop" # the App Password from step 2
    ```
-4. Restart (`docker compose up -d --build`). The e-Transfer option appears at checkout.
+4. Restart (`docker compose up -d`). The e-Transfer option appears at checkout.
 5. Send yourself a $1 e-Transfer with any message, then check what the site reads:
    ```
    docker compose exec app npx tsx --conditions=react-server scripts/etransfer-check.mts

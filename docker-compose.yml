@@ -1,7 +1,8 @@
 # Runs the site. HTTPS comes from the shared Caddy in C:\kindly-sent\edge, which reaches
 # this app over the "web" Docker network (one Caddy serves every site on the PC).
 #   docker network create web     (once)
-#   docker compose up -d --build --remove-orphans
+#   docker compose up -d --remove-orphans
+# The image comes from  npm run deploy  on the Mac. Don't build on the PC: it runs out of memory.
 # Your settings and passwords come from .env (never committed).
 services:
   app:

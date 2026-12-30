@@ -29,7 +29,9 @@ powershell -ExecutionPolicy Bypass -File windows\new-env.ps1
 - Public site (after DNS + port forwarding, see below): <https://coastlineprints.ca>
 - Logs: `docker compose logs -f app`
 - Stop: `docker compose down` (your data is kept)
-- Update to the latest code: `git pull` then `docker compose up -d --build`
+- Update the live shop: commit and push, then `npm run deploy` on the Mac. It builds and tries the site
+  there, swaps it in on the PC, and goes back by itself if it doesn't answer. `npm run deploy -- --undo`
+  goes back to the version before. Don't build on the shop's PC: it runs out of memory and every site goes down.
 - Backup: `docker compose exec app npm run backup` (files appear in `./backups`)
 
 The `caddy` service answers on ports 80/443 and gets the HTTPS certificate

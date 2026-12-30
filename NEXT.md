@@ -7,7 +7,7 @@ Paste this whole file into a new Claude Code chat opened in `LightLabProduction/
 - Project: `toylab-commissions/` (Next.js 16 App Router, Tailwind 4, Framer Motion, React Three Fiber,
   Prisma 7 + SQLite, Square, Gmail). Public repo: github.com/henryjess450/coastline-prints.
 - Live at https://coastlineprints.ca, running in Docker on the owner's Windows PC
-  (`C:\coastline-prints`, update with `git pull` then `docker compose up -d --build`).
+  (`C:\coastline-prints`, update with `npm run deploy` on the Mac, never build on the PC).
 - Read `AGENTS.md`, `README.md` and the project memory before changing anything.
 - Design rules: brand navy `#0e4471`, solid colours only (no gradients), pill buttons with the
   lift + squash animation, no em dashes anywhere, plain specific copy (nothing vague or

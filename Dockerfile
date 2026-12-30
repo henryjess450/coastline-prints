@@ -1,4 +1,5 @@
 # Coastline Prints: production image.
+# To update the live shop, run  npm run deploy  on the Mac (never build on the shop's PC).
 #   docker compose up -d --build
 # Debian 13: OrcaSlicer's Linux build needs its newer system libraries.
 FROM node:24-trixie-slim AS base
@@ -26,7 +27,9 @@ ARG NEXT_PUBLIC_MAX_UPLOAD_MB=100
 ENV NEXT_PUBLIC_MAX_UPLOAD_MB=$NEXT_PUBLIC_MAX_UPLOAD_MB \
     DATABASE_URL=file:/app/data/coastline.db
 # Cap the build at 3 GB so a small Docker VM does not kill it (raise it if the build says "heap out of memory").
-RUN npx prisma generate && NODE_OPTIONS=--max-old-space-size=3072 npx next build
+# Next keeps what it has already compiled between builds, so a small change builds faster.
+RUN --mount=type=cache,target=/app/.next/cache \
+    npx prisma generate && NODE_OPTIONS=--max-old-space-size=3072 npx next build
 
 # 3. OrcaSlicer for auto-slicing on-demand prints (PRINTING.md). Skipped when ORCA_APPIMAGE_URL
 #    is empty. Its own stage, so a code change doesn't download it again. The A1 Mini presets
@@ -41,7 +44,7 @@ RUN mkdir -p /opt/orca && if [ -n "$ORCA_APPIMAGE_URL" ]; then \
     fi
 
 # 4. The libraries OrcaSlicer needs (only when it's being installed). Its own stage, so
-#    windows/deploy.ps1 can build it by itself and a code change doesn't redo it.
+#    a code change doesn't redo it.
 FROM base AS libs
 ARG ORCA_APPIMAGE_URL=""
 RUN if [ -n "$ORCA_APPIMAGE_URL" ]; then \

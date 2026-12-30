@@ -45,7 +45,7 @@ something.
    BAMBU_A1_MINI_CODE="12345678"
    ```
 
-   then `docker compose up -d --build`.
+   then `docker compose up -d`.
 5. Open Admin > Print now. The A1 Mini should say Idle and show the AMS spools.
 6. **Clear the plate, then press "This is the empty plate".** Check the dashed
    box covers the plate in the camera picture ("Adjust the checked area").
