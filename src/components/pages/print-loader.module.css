@@ -1,0 +1,43 @@
+.box { position: fixed; inset: 0; z-index: 210; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 4px; padding: 24px; background: #09060d; color: #f4effa; }
+.scene { width: min(440px, 100%); height: auto; overflow: visible; }
+.number { font-family: var(--font-space-grotesk); font-size: clamp(64px, 18vw, 92px); font-weight: 700; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin-top: 16px; }
+.number span { font-size: 0.5em; margin-left: 0.06em; color: #aa9fba; }
+.bar { width: min(320px, 80%); height: 8px; margin: 18px 0 14px; border-radius: 4px; background: #2c2438; overflow: hidden; }
+.bar[hidden] { display: none; }
+.bar i { display: block; height: 100%; border-radius: 4px; }
+.label { font-size: 20px; font-weight: 600; max-width: 26em; text-wrap: balance; }
+.title { color: #aa9fba; overflow-wrap: anywhere; }
+.hide, .done { margin-top: 22px; min-height: 48px; padding: 0 22px; border-radius: 12px; }
+.hide { color: #aa9fba; text-decoration: underline; text-underline-offset: 3px; }
+.hide:hover { color: #f4effa; }
+.done { background: #b57bff; color: #14091f; font-weight: 700; }
+.done:hover { background: #c698ff; }
+.hide:focus-visible, .done:focus-visible { outline: 2px solid #8fd3ff; outline-offset: 2px; }
+
+.boat { transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
+.all { transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1); }
+.all[data-done] { transform: translateX(-90px); }
+.plan { opacity: 0.9; }
+.printer { opacity: 0; transform: translateX(40px); transition: opacity 0.5s, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
+.printer[data-on] { opacity: 1; transform: none; }
+.sea { opacity: 0; transition: opacity 0.5s; }
+.sea[data-on] { opacity: 1; }
+
+/* Each of these ends exactly where it starts. */
+.light { animation: sweep 3.2s ease-in-out infinite; }
+@keyframes sweep { 0%, 100% { transform: translate(-48px, 34px); } 25% { transform: translate(-8px, -34px); } 50% { transform: translate(44px, 26px); } 75% { transform: translate(2px, 8px); } }
+.strip { animation: drop 1.4s cubic-bezier(0.5, 0, 0.9, 0.6) infinite; }
+@keyframes drop { 0% { transform: translateY(-190px); opacity: 0; } 20% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateY(var(--to)); opacity: 0; } }
+.band { animation: part 2.4s ease-in-out infinite; }
+@keyframes part { 0%, 12%, 100% { transform: none; } 50%, 62% { transform: translate(var(--dx), var(--dy)); } }
+.bob { transform-origin: 0 0; animation: bob 2.2s ease-in-out infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(0) rotate(-2.5deg); } 50% { transform: translateY(-5px) rotate(2.5deg); } }
+.puff { transform-box: fill-box; transform-origin: center; animation: puff 2.1s linear infinite; }
+@keyframes puff { 0% { transform: translate(0, 4px) scale(0.4); opacity: 0; } 20% { opacity: 0.75; } 100% { transform: translate(-26px, -34px) scale(1.7); opacity: 0; } }
+.wave { animation: wave 1.8s linear infinite; }
+.slow { animation-duration: 2.8s; animation-direction: reverse; }
+@keyframes wave { to { transform: translateX(40px); } }
+.head { animation: head 1.8s ease-in-out infinite; }
+@keyframes head { 0%, 100% { transform: translateX(-20px); } 50% { transform: translateX(28px); } }
+.tipped { transform: rotate(-13deg); opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) { .scene *, .scene { animation: none !important; transition: none !important; } .strip, .puff { display: none; } }

@@ -1,12 +1,17 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import type { LucaStatus } from "@/lib/luca/prints";
-import s from "./luca.module.css";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import type { PageStatus } from "@/lib/pages/prints";
+import type { RunView } from "@/lib/pages/runs";
+import { PrintLoader } from "./PrintLoader";
+import s from "./print-page.module.css";
 
-type Slot = LucaStatus["slots"][number];
-type Job = LucaStatus["jobs"][number];
+type Slot = PageStatus["slots"][number];
+type Job = PageStatus["jobs"][number];
 type Reply = { error?: string; jobId?: string; choose?: "file" | "plate"; options?: (string | number)[] };
+
+/** Where this page's API is: "/api/for/<slug>". */
+const Api = createContext("");
 
 async function send(url: string, init: RequestInit): Promise<Reply> {
   try {
@@ -20,13 +25,41 @@ async function send(url: string, init: RequestInit): Promise<Reply> {
 }
 const post = (url: string, body: unknown) => send(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-const mins = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
-
-export function LucaApp({ loggedIn }: { loggedIn: boolean }) {
-  return <div className={s.shell}>{loggedIn ? <Printer /> : <Login />}</div>;
+/** Posts a form and says how much of it has gone up (fetch can't). */
+function upload(url: string, form: FormData, onPart: (part: number) => void): Promise<Reply> {
+  return new Promise((resolve) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", url);
+    x.responseType = "json";
+    x.upload.onprogress = (e) => e.lengthComputable && onPart(e.loaded / e.total);
+    x.onload = () => {
+      const body = (x.response ?? {}) as Reply;
+      if (x.status === 401) location.reload();
+      resolve(x.status < 300 ? body : { error: body.error ?? "That didn't work. Try again." });
+    };
+    x.onerror = () => resolve({ error: "No connection. Try again." });
+    x.send(form);
+  });
 }
 
-function Login() {
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+type Loading = { id: string; color: string | null; title?: string; uploading?: boolean };
+/** Puts up the loading screen for a run; `say` moves it along from this side. */
+type Begin = (l: Omit<Loading, "id">) => { id: string; say: (v: RunView | null) => void };
+
+const mins = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+
+export function PrintPageApp({ slug, name, loggedIn }: { slug: string; name: string; loggedIn: boolean }) {
+  return (
+    <Api value={`/api/for/${slug}`}>
+      <div className={s.shell}>{loggedIn ? <Printer name={name} /> : <Login name={name} />}</div>
+    </Api>
+  );
+}
+
+function Login({ name }: { name: string }) {
+  const api = useContext(Api);
   const router = useRouter();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,13 +70,13 @@ function Login() {
         e.preventDefault();
         const password = String(new FormData(e.currentTarget).get("password") ?? "");
         setBusy(true);
-        const r = await post("/api/luca/login", { password });
+        const r = await post(`${api}/login`, { password });
         setBusy(false);
         if (r.error) setError(r.error);
         else router.refresh();
       }}
     >
-      <h1>Hi Luca</h1>
+      <h1>Hi {name}</h1>
       <label>
         <span className={s.status}>Password</span>
         <input className={s.input} name="password" type="password" autoComplete="current-password" required autoFocus style={{ marginTop: 8 }} />
@@ -72,22 +105,23 @@ function Spool({ color }: { color: string | null }) {
   );
 }
 
-function Printer() {
-  const [st, setSt] = useState<LucaStatus | null>(null);
+function Printer({ name }: { name: string }) {
+  const api = useContext(Api);
+  const [st, setSt] = useState<PageStatus | null>(null);
   const [lost, setLost] = useState(false);
   const [slot, setSlot] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/luca/status", { cache: "no-store" });
+      const r = await fetch(`${api}/status`, { cache: "no-store" });
       if (r.status === 401) return location.reload();
       if (!r.ok) throw new Error();
-      setSt((await r.json()) as LucaStatus);
+      setSt((await r.json()) as PageStatus);
       setLost(false);
     } catch {
       setLost(true);
     }
-  }, []);
+  }, [api]);
   useEffect(() => {
     const first = setTimeout(load, 0);
     const t = setInterval(() => document.hidden || void load(), 5000);
@@ -96,6 +130,30 @@ function Printer() {
       clearInterval(t);
     };
   }, [load]);
+
+  // The loading screen: ask how the current run is going until it's over.
+  const [loading, setLoading] = useState<Loading | null>(null);
+  const [run, setRun] = useState<RunView>(START);
+  const begin: Begin = useCallback((l) => {
+    const id = newId();
+    setRun(START);
+    setLoading({ ...l, id });
+    return { id, say: (v) => (v ? setRun((was) => (v.stage === "error" || v.percent >= was.percent ? v : was)) : setLoading(null)) };
+  }, []);
+  const over = run.stage === "done" || run.stage === "error";
+  const runId = loading?.id;
+  useEffect(() => {
+    if (!runId || over) return;
+    const t = setInterval(async () => {
+      try {
+        const r = (await (await fetch(`${api}/progress?run=${runId}`, { cache: "no-store" })).json()) as { run?: RunView | null };
+        if (r.run) setRun((was) => (r.run!.stage === "error" || r.run!.percent >= was.percent ? r.run! : was));
+      } catch {
+        /* ask again */
+      }
+    }, 400);
+    return () => clearInterval(t);
+  }, [api, runId, over]);
 
   const picked = st?.slots.find((x) => x.index === slot && x.usable) ?? null;
   const line = lost
@@ -106,9 +164,21 @@ function Printer() {
 
   return (
     <div className={s.wrap}>
+      {loading && (
+        <PrintLoader
+          run={run}
+          color={loading.color}
+          title={loading.title}
+          uploading={loading.uploading}
+          onClose={() => {
+            setLoading(null);
+            void load();
+          }}
+        />
+      )}
       <div className={s.top}>
-        <h1>Hi Luca</h1>
-        <button className={s.quiet} onClick={async () => (await send("/api/luca/login", { method: "DELETE" }), location.reload())}>
+        <h1>Hi {name}</h1>
+        <button className={s.quiet} onClick={async () => (await send(`${api}/login`, { method: "DELETE" }), location.reload())}>
           Log out
         </button>
       </div>
@@ -128,7 +198,7 @@ function Printer() {
               </button>
             ))}
           </div>
-          <NewPrint slot={picked} onAdded={load} />
+          <NewPrint slot={picked} over={st.usage.over} begin={begin} onAdded={load} />
         </>
       )}
 
@@ -137,16 +207,57 @@ function Printer() {
           <h2>Your prints</h2>
           <div className={s.jobs}>
             {st.jobs.map((j) => (
-              <JobCard key={j.id} job={j} slot={picked} onChange={load} />
+              <JobCard key={j.id} job={j} slot={picked} begin={begin} onChange={load} />
             ))}
           </div>
         </>
       )}
+
+      {st && <Used u={st.usage} />}
     </div>
   );
 }
 
-function NewPrint({ slot, onAdded }: { slot: Slot | null; onAdded: () => Promise<void> }) {
+const START: RunView = { stage: "find", percent: 0, message: null };
+
+/** Prints and filament so far, against the limits (if there are any). */
+function Used({ u }: { u: PageStatus["usage"] }) {
+  const of = (n: number, max: number | null) => (max === null ? `${n} print${n === 1 ? "" : "s"}` : `${n} of ${max} prints`);
+  const most = Math.max(1, ...u.spools.map((x) => x.grams));
+  return (
+    <>
+      <h2>What you&apos;ve used</h2>
+      <div className={s.card}>
+        <dl className={s.used}>
+          <div>
+            <dt>{u.month}</dt>
+            <dd>{of(u.thisMonth, u.maxPerMonth)}</dd>
+            <dd>{u.gramsThisMonth} g of filament</dd>
+          </div>
+          <div>
+            <dt>All together</dt>
+            <dd>{of(u.total, u.maxPrints)}</dd>
+            <dd>{u.grams} g of filament</dd>
+          </div>
+        </dl>
+        {u.spools.map((x) => (
+          <div key={`${x.type}${x.color}`} className={s.spent}>
+            <span className={s.dot} style={{ background: x.color ?? "transparent", borderColor: "#57436f" }} />
+            <span className={s.bar} style={{ marginTop: 0 }}>
+              <i style={{ width: `${(x.grams / most) * 100}%`, background: x.color ?? undefined }} />
+            </span>
+            <span>
+              {x.type} {x.grams} g
+            </span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function NewPrint({ slot, over, begin, onAdded }: { slot: Slot | null; over: string | null; begin: Begin; onAdded: () => Promise<void> }) {
+  const api = useContext(Api);
   const [link, setLink] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [scale, setScale] = useState("100");
@@ -154,7 +265,7 @@ function NewPrint({ slot, onAdded }: { slot: Slot | null; onAdded: () => Promise
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [ask, setAsk] = useState<{ kind: "file" | "plate"; options: (string | number)[]; pick?: string } | null>(null);
-  const [over, setOver] = useState(false);
+  const [drag, setDrag] = useState(false);
 
   const choose = (f: File | null | undefined) => {
     if (!f) return;
@@ -169,15 +280,22 @@ function NewPrint({ slot, onAdded }: { slot: Slot | null; onAdded: () => Promise
     const form = new FormData();
     if (file) form.set("file", file);
     else form.set("link", link);
+    const run = begin({ color: slot.color, title: file?.name, uploading: !!file });
+    form.set("run", run.id);
     form.set("slot", String(slot.index));
+    form.set("color", slot.color ?? "");
     form.set("scale", scale);
     form.set("supports", supports);
     for (const [k, v] of Object.entries(extra)) if (v) form.set(k, v);
     setBusy(true);
     setError("");
-    const r = await send("/api/luca/model", { method: "POST", body: form });
+    const r = await upload(`${api}/start`, form, (part) => file && run.say({ stage: "download", percent: 10 + Math.round(part * 28), message: null }));
     setBusy(false);
-    if (r.error) return setError(r.error);
+    if (r.error) {
+      setError(r.error);
+      return run.say({ stage: "error", percent: 0, message: r.error });
+    }
+    if (r.choose) run.say(null);
     if (r.choose) return setAsk({ kind: r.choose, options: r.options ?? [], pick: extra.pick });
     setAsk(null);
     setLink("");
@@ -210,15 +328,15 @@ function NewPrint({ slot, onAdded }: { slot: Slot | null; onAdded: () => Promise
           }}
         />
         <label
-          className={`${s.drop} ${over ? s.over : ""}`}
+          className={`${s.drop} ${drag ? s.over : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
-            setOver(true);
+            setDrag(true);
           }}
-          onDragLeave={() => setOver(false)}
+          onDragLeave={() => setDrag(false)}
           onDrop={(e) => {
             e.preventDefault();
-            setOver(false);
+            setDrag(false);
             choose(e.dataTransfer.files[0]);
           }}
         >
@@ -245,9 +363,11 @@ function NewPrint({ slot, onAdded }: { slot: Slot | null; onAdded: () => Promise
             </select>
           </label>
         </div>
-        <button className={`${s.go} ${s.wide}`} disabled={busy || !slot || (!file && !link.trim())}>
-          {busy ? "Getting the model…" : slot ? "Get it ready" : "Pick a colour first"}
+        <button className={`${s.go} ${s.wide}`} disabled={busy || !!over || !slot || (!file && !link.trim())}>
+          {slot?.color && !over && <span className={s.dot} style={{ background: slot.color }} />}
+          {over ? "No prints left" : slot ? `Print it in ${slot.name}` : "Pick a colour first"}
         </button>
+        {over && <p className={s.status}>{over}</p>}
         {error && (
           <p role="alert" className={s.err}>
             {error}
@@ -270,9 +390,16 @@ function NewPrint({ slot, onAdded }: { slot: Slot | null; onAdded: () => Promise
   );
 }
 
-function JobCard({ job, slot, onChange }: { job: Job; slot: Slot | null; onChange: () => Promise<void> }) {
+function JobCard({ job, slot, begin, onChange }: { job: Job; slot: Slot | null; begin: Begin; onChange: () => Promise<void> }) {
+  const api = useContext(Api);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const again = async () => {
+    if (!slot) return;
+    const run = begin({ color: slot.color, title: job.title });
+    const r = await post(`${api}/print`, { id: job.id, slot: slot.index, color: slot.color, run: run.id });
+    if (r.error) run.say({ stage: "error", percent: 0, message: r.error });
+  };
   const act = async (url: string, body: unknown) => {
     setBusy(true);
     const r = await post(url, body);
@@ -299,12 +426,12 @@ function JobCard({ job, slot, onChange }: { job: Job; slot: Slot | null; onChang
       {["READY", "WAITING"].includes(job.status) && (
         <div className={s.row}>
           {job.status === "READY" && (
-            <button className={s.go} disabled={busy || !slot} onClick={() => slot && act("/api/luca/print", { id: job.id, slot: slot.index, color: slot.color })}>
+            <button className={s.go} disabled={busy || !slot} onClick={again}>
               {slot?.color && <span className={s.dot} style={{ background: slot.color }} />}
-              {busy ? "Starting…" : slot ? `Print it in ${slot.name}` : "Pick a colour above"}
+              {slot ? `Print it in ${slot.name}` : "Pick a colour above"}
             </button>
           )}
-          <button className={s.quiet} disabled={busy} onClick={() => act("/api/luca/cancel", { id: job.id })}>
+          <button className={s.quiet} disabled={busy} onClick={() => act(`${api}/cancel`, { id: job.id })}>
             Remove
           </button>
         </div>

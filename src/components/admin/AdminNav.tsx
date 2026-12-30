@@ -12,6 +12,7 @@ const links = [
   { href: "/admin/scan", label: "Scan" },
   { href: "/admin/queues", label: "Printers" },
   { href: "/admin/print-now", label: "Print now" },
+  { href: "/admin/print-pages", label: "Print pages" },
   { href: "/admin/customers", label: "Customers" },
   { href: "/admin/shop", label: "Shop" },
   { href: "/admin/promote", label: "Promote" },

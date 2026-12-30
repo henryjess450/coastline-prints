@@ -3,24 +3,26 @@ import { strFromU8, unzipSync } from "fflate";
 import { materials, type MaterialId } from "@config/materials";
 import { onDemand, printers, SAFETY_MARGIN_MM } from "@config/printers";
 import { logError } from "@/lib/api";
-import { approveJob, attachFile, declineJob, type JobFilament } from "@/lib/bambu/jobs";
-import { isIdle, printerLive } from "@/lib/bambu/printer";
+import type { PrintPage } from "@/generated/prisma/client";
+import { approveJob, attachFile, declineJob, printerFileName, type JobFilament } from "@/lib/bambu/jobs";
+import { isIdle, printerLive, sentSoFar } from "@/lib/bambu/printer";
 import { placedStl, sliceItem, slicerReady } from "@/lib/bambu/slice";
 import { durationLabel, whenLabel } from "@/lib/bambu/window";
 import { db } from "@/lib/db";
-import { isZip } from "@/lib/model/threemf";
-import { parse3mf } from "@/lib/model/threemf";
+import { isZip, parse3mf } from "@/lib/model/threemf";
 import { parseStl } from "@/lib/stl/parse";
 import { isOutOfService } from "@/lib/printers/service";
 import { usableVolume } from "@/lib/printers/fit";
+import { overLimit, usage, withTurn } from "./limits";
 import type { ModelFile } from "./links";
+import type { Report } from "./runs";
 
 const PRINTER = onDemand.printerId;
-const SOURCE = "luca";
+const SOURCE = "page";
 const OPEN = ["PREPARING", "READY", "WAITING", "STARTING", "PRINTING"];
 
-/** Something to tell Luca, in plain words. */
-export class LucaError extends Error {}
+/** Something to tell the person using the page, in plain words. */
+export class PageError extends Error {}
 
 // ── Colours ──────────────────────────────────────────────────────────────
 
@@ -57,17 +59,17 @@ export function modelsIn(file: ModelFile): ModelFile[] {
         if (/^3D\/.+\.model$/i.test(f.name)) isModel = true;
         if (isModel || !/\.(stl|3mf)$/i.test(f.name) || /(^|\/)(__MACOSX|\.)/.test(f.name)) return false;
         total += f.originalSize;
-        if (total > 300_000_000) throw new LucaError("That zip is too big. Unzip it and drop in just the file you want.");
+        if (total > 300_000_000) throw new PageError("That zip is too big. Unzip it and drop in just the file you want.");
         return true;
       },
     });
   } catch (err) {
-    if (err instanceof LucaError) throw err;
-    throw new LucaError("That file is damaged and couldn't be opened.");
+    if (err instanceof PageError) throw err;
+    throw new PageError("That file is damaged and couldn't be opened.");
   }
   if (isModel) return [file];
   const list = Object.entries(found).map(([name, bytes]) => ({ name, bytes }));
-  if (!list.length) throw new LucaError("There's no STL or 3MF in that zip.");
+  if (!list.length) throw new PageError("There's no STL or 3MF in that zip.");
   return list;
 }
 
@@ -95,12 +97,18 @@ function sizeOf(p: Float32Array) {
   return { x: hi[0] - lo[0], y: hi[1] - lo[1], z: hi[2] - lo[2] };
 }
 
-export type PrepareOpts = { slot: number; pick?: string; plate?: number; scale: number; supports: boolean | null };
+export type PrepareOpts = { slot: number; color: string | null; pick?: string; plate?: number; scale: number; supports: boolean | null };
 export type Prepared = { jobId: string } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] };
 
-/** Checks the file, then slices it in the background. If it holds several models or plates, asks which. */
-export async function prepare(file: ModelFile, o: PrepareOpts): Promise<Prepared> {
-  if (!slicerReady()) throw new LucaError("The slicer isn't running on the server right now.");
+/**
+ * Checks the file, then in the background slices it and sends it to the
+ * printer, telling `report` how it's going. If the file holds several models
+ * or plates, asks which first.
+ */
+export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, report: Report = () => {}): Promise<Prepared> {
+  const over = await overLimit(page);
+  if (over) throw new PageError(over);
+  if (!slicerReady()) throw new PageError("The slicer isn't running on the server right now.");
   const material = await spoolMaterial(o.slot);
   const models = modelsIn(file);
   const chosen = models.length === 1 ? models[0] : models.find((m) => m.name === o.pick);
@@ -113,32 +121,38 @@ export async function prepare(file: ModelFile, o: PrepareOpts): Promise<Prepared
     // One colour per print, so any painted colours in the file are left out.
     positions = isZip(chosen.bytes) ? parse3mf(chosen.bytes, o.plate ?? 1).positions : parseStl(chosen.bytes).positions;
   } catch (err) {
-    throw new LucaError(err instanceof Error ? err.message : "That file couldn't be read.");
+    throw new PageError(err instanceof Error ? err.message : "That file couldn't be read.");
   }
   const scale = o.scale / 100;
   const size = sizeOf(positions);
   const room = usableVolume(printers.find((p) => p.id === PRINTER)!, SAFETY_MARGIN_MM);
   const most = Math.min(room.x / size.x, room.y / size.y, room.z / size.z);
-  if (!(most > 0) || !Number.isFinite(most)) throw new LucaError("That model is empty or flat.");
-  if (scale > most + 1e-6) throw new LucaError(`Too big for the printer at ${o.scale}%. The most that fits is ${Math.floor(most * 100)}%.`);
+  if (!(most > 0) || !Number.isFinite(most)) throw new PageError("That model is empty or flat.");
+  if (scale > most + 1e-6) throw new PageError(`Too big for the printer at ${o.scale}%. The most that fits is ${Math.floor(most * 100)}%.`);
 
-  if ((await db.machineJob.count({ where: { source: SOURCE, status: { in: ["PREPARING", "READY", "WAITING"] } } })) >= 5) throw new LucaError("You have 5 prints lined up already. Remove one first.");
-  if (await db.machineJob.findFirst({ where: { source: SOURCE, status: "PREPARING", createdAt: { gte: new Date(Date.now() - STUCK_MS) } } })) throw new LucaError("Still slicing the last one. Give it a minute.");
-  const title = `Luca: ${clean(chosen.name) || clean(file.name) || "print"}${info.plates > 1 ? ` (plate ${o.plate})` : ""}`.slice(0, 60);
-  const job = await db.machineJob.create({ data: { printerId: PRINTER, title, source: SOURCE, status: "PREPARING" } });
+  if ((await db.machineJob.count({ where: { pageId: page.id, status: { in: ["PREPARING", "READY", "WAITING"] } } })) >= 5) throw new PageError("You have 5 prints lined up already. Remove one first.");
+  if (await db.machineJob.findFirst({ where: { pageId: page.id, status: "PREPARING", createdAt: { gte: new Date(Date.now() - STUCK_MS) } } })) throw new PageError("Still slicing the last one. Give it a minute.");
+  const title = `${page.name}: ${clean(chosen.name) || clean(file.name) || "print"}${info.plates > 1 ? ` (plate ${o.plate})` : ""}`.slice(0, 60);
+  const job = await db.machineJob.create({ data: { printerId: PRINTER, title, source: SOURCE, pageId: page.id, status: "PREPARING" } });
 
   const same = { unitFactor: 1, scaleX: scale, scaleY: scale, scaleZ: scale, orientation: 0 };
   const stl = placedStl(positions, same);
-  void sliceItem(stl, { ...same, scaleX: 1, scaleY: 1, scaleZ: 1, fileName: title, quantity: 1, material, quality: "standard", supports: o.supports ?? info.supports })
-    .then(async (bytes) => {
-      const data = await attachFile(job.id, bytes);
-      await db.machineJob.updateMany({ where: { id: job.id, status: "PREPARING" }, data: { ...data, status: "READY" } });
-    })
-    .catch(async (err) => {
-      logError("luca:slice", err);
-      await db.machineJob.update({ where: { id: job.id }, data: { status: "FAILED", error: "OrcaSlicer couldn't slice this one. Try another file, or a different size." } });
-    })
-    .catch((err) => logError("luca:save", err));
+  report("slice", 0);
+  void (async () => {
+    try {
+      const bytes = await sliceItem(stl, { ...same, scaleX: 1, scaleY: 1, scaleZ: 1, fileName: title, quantity: 1, material, quality: "standard", supports: o.supports ?? info.supports }, (part) => report("slice", part));
+      await db.machineJob.updateMany({ where: { id: job.id, status: "PREPARING" }, data: { ...(await attachFile(job.id, bytes)), status: "READY" } });
+    } catch (err) {
+      logError("page:slice", err);
+      const error = "OrcaSlicer couldn't slice this one. Try another file, or a different size.";
+      await db.machineJob.update({ where: { id: job.id }, data: { status: "FAILED", error } });
+      return report("error", 0, error);
+    }
+    await sendIt(page, job.id, o.slot, o.color, report);
+  })().catch((err) => {
+    logError("page:run", err);
+    report("error", 0, "Something went wrong. Try again.");
+  });
   return { jobId: job.id };
 }
 
@@ -146,53 +160,79 @@ const STUCK_MS = 12 * 60_000;
 
 async function spool(slot: number) {
   const live = await printerLive(PRINTER);
-  if (!live.online) throw new LucaError("The printer is off or offline right now.");
+  if (!live.online) throw new PageError("The printer is off or offline right now.");
   const s = live.slots.find((x) => x.index === slot && !x.empty);
-  if (!s) throw new LucaError("That colour isn't loaded any more. Pick another.");
+  if (!s) throw new PageError("That colour isn't loaded any more. Pick another.");
   return s;
 }
 
 async function spoolMaterial(slot: number) {
   const m = materialOf((await spool(slot)).type);
-  if (!m) throw new LucaError("That spool's material can't be printed from here. Pick a PLA or PETG one.");
+  if (!m) throw new PageError("That spool's material can't be printed from here. Pick a PLA or PETG one.");
   return m;
 }
 
 // ── Print / remove ───────────────────────────────────────────────────────
 
-const mine = (id: string) => db.machineJob.findFirst({ where: { id, source: SOURCE } });
+const mine = (page: PrintPage, id: string) => db.machineJob.findFirst({ where: { id, pageId: page.id } });
 
-/** Yes, print it in this colour. Same rules as an order: clear plate, free printer, done by the cutoff. */
-export async function printIt(jobId: string, slot: number, color: string | null) {
-  const job = await mine(jobId);
-  if (!job || job.status !== "READY") throw new LucaError("That print isn't ready.");
-  if (await isOutOfService(PRINTER)) throw new LucaError("The printer is out of service right now.");
+/** Yes, print it in this colour. Same rules as an order (clear plate, free printer, done by the cutoff), and the page's own limits. */
+export async function printIt(page: PrintPage, jobId: string, slot: number, color: string | null) {
+  const job = await mine(page, jobId);
+  if (!job || job.status !== "READY") throw new PageError("That print isn't ready.");
+  if (await isOutOfService(PRINTER)) throw new PageError("The printer is out of service right now.");
   const s = await spool(slot);
-  if (s.color !== color) throw new LucaError("The spools just changed. Check the colour and press print again.");
+  if (s.color !== color) throw new PageError("The spools just changed. Check the colour and press print again.");
   const slicedFor = (JSON.parse(job.filaments) as JobFilament[])[0]?.type;
-  if (slicedFor && materialOf(slicedFor) !== materialOf(s.type)) throw new LucaError(`This was sliced for ${slicedFor}, and that spool is ${s.type}. Pick a ${slicedFor} colour, or add the model again.`);
-  const r = await approveJob(jobId, [slot]);
-  if (!r.ok) throw new LucaError(r.error);
+  if (slicedFor && materialOf(slicedFor) !== materialOf(s.type)) throw new PageError(`This was sliced for ${slicedFor}, and that spool is ${s.type}. Pick a ${slicedFor} colour, or add the model again.`);
+  const r = await withTurn(page, jobId, () => approveJob(jobId, [slot]));
+  if ("refused" in r) throw new PageError(r.refused);
+  if (!r.result.ok) throw new PageError(r.result.error);
 }
 
-export async function removeIt(jobId: string) {
-  if (!(await mine(jobId)) || !(await declineJob(jobId))) throw new LucaError("That print can't be removed now.");
+/** printIt with progress for the loading screen, ending in what happened. */
+export async function sendIt(page: PrintPage, jobId: string, slot: number, color: string | null, report: Report) {
+  report("send", 0);
+  const watch = setInterval(() => {
+    const part = sentSoFar(printerFileName(jobId));
+    if (part !== null) report("send", part);
+  }, 300);
+  try {
+    await printIt(page, jobId, slot, color);
+    const job = await mine(page, jobId);
+    if (job?.status === "FAILED") return report("error", 0, "It couldn't start on the printer. Try again in a minute.");
+    const view = (await pageStatus(page)).jobs.find((j) => j.id === jobId);
+    report("done", 1, job?.status === "PRINTING" ? "It's printing!" : (view?.text ?? "It's in line."));
+  } catch (err) {
+    if (!(err instanceof PageError)) logError("page:send", err);
+    report("error", 0, err instanceof PageError ? err.message : "It couldn't get to the printer. Try again.");
+  } finally {
+    clearInterval(watch);
+  }
+}
+
+export async function removeIt(page: PrintPage, jobId: string) {
+  if (!(await mine(page, jobId)) || !(await declineJob(jobId))) throw new PageError("That print can't be removed now.");
 }
 
 // ── What the page shows ──────────────────────────────────────────────────
 
-export type LucaStatus = Awaited<ReturnType<typeof lucaStatus>>;
+export type PageStatus = Awaited<ReturnType<typeof pageStatus>>;
 
-export async function lucaStatus() {
+export async function pageStatus(page: PrintPage) {
   // A restart mid-slice leaves a job behind.
-  await db.machineJob.updateMany({ where: { source: SOURCE, status: "PREPARING", createdAt: { lt: new Date(Date.now() - STUCK_MS) } }, data: { status: "FAILED", error: "Slicing took too long. Try again." } });
-  const [live, out, jobs] = await Promise.all([
+  await db.machineJob.updateMany({ where: { pageId: page.id, status: "PREPARING", createdAt: { lt: new Date(Date.now() - STUCK_MS) } }, data: { status: "FAILED", error: "Slicing took too long. Try again." } });
+  const [live, out, used, over, jobs] = await Promise.all([
     printerLive(PRINTER),
     isOutOfService(PRINTER),
-    db.machineJob.findMany({ where: { source: SOURCE, OR: [{ status: { in: OPEN } }, { status: { in: ["DONE", "FAILED", "CANCELLED"] }, updatedAt: { gte: new Date(Date.now() - 3 * 86_400_000) } }] }, orderBy: { createdAt: "desc" }, take: 12 }),
+    usage(page),
+    overLimit(page),
+    db.machineJob.findMany({ where: { pageId: page.id, OR: [{ status: { in: OPEN } }, { status: { in: ["DONE", "FAILED", "CANCELLED"] }, updatedAt: { gte: new Date(Date.now() - 3 * 86_400_000) } }] }, orderBy: { createdAt: "desc" }, take: 12 }),
   ]);
   const busy = live.online && !isIdle(live);
+  const { months, ...counts } = used;
   return {
+    usage: { ...counts, over, spools: months[0]?.rows ?? [] },
     printer: !live.online ? ("offline" as const) : out ? ("out" as const) : busy ? ("busy" as const) : ("free" as const),
     // Not whose print it is or what: that could be a customer's.
     remainingMin: busy ? live.remainingMin : null,
@@ -215,7 +255,7 @@ export async function lucaStatus() {
       const slot = j.amsMapping ? (JSON.parse(j.amsMapping) as number[])[0] : null;
       return {
         id: j.id,
-        title: j.title.replace(/^Luca: /, ""),
+        title: j.title.startsWith(`${page.name}: `) ? j.title.slice(page.name.length + 2) : j.title,
         status: j.status,
         text: text[j.status] ?? j.status,
         time: j.printSeconds ? durationLabel(j.printSeconds) : null,

@@ -20,7 +20,7 @@ import { checkWindow, whenLabel } from "./window";
  * Prints sent to a networked printer. Each one is a MachineJob:
  *   order paid → PREPARING (slicing) → ASK (emailed you) → you pick filament and say yes
  *   → WAITING (until the printer is free and it can end by the cutoff) → STARTING → PRINTING → DONE
- * Your own uploads skip the email: READY → Go. Luca's (from /luca, see src/lib/luca) do too,
+ * Your own uploads skip the email: READY → Go. Ones from a print page (/for/<name>, src/lib/pages) do too,
  * but they always keep to the cutoff and the clear-plate check.
  */
 
@@ -374,7 +374,7 @@ export async function startWaitingNow(jobId: string, opts: StartOpts, amsMapping
   return { ok: false, error: r };
 }
 
-const printerFileName = (jobId: string) => `cp-${jobId}.gcode.3mf`;
+export const printerFileName = (jobId: string) => `cp-${jobId}.gcode.3mf`;
 
 /** Once an hour, while nothing's printing: clear any of the site's old files a missed cleanup left behind. */
 let lastSweep = 0;
@@ -402,8 +402,8 @@ export async function machineTick() {
   if (onDemand.autoPrepare) await prepareOrderJobs().catch((err) => logError("machine:prepare", err));
   if (onDemand.autoPrepare) await prepareShopJobs().catch((err) => logError("machine:prepare-shop", err));
   const waiting = await db.machineJob.findMany({ where: { status: "WAITING" }, orderBy: { approvedAt: "asc" } });
-  // Paid orders and your own files go ahead of Luca's prints.
-  waiting.sort((a, b) => Number(a.source === "luca") - Number(b.source === "luca"));
+  // Paid orders and your own files go ahead of prints from print pages.
+  waiting.sort((a, b) => Number(a.source === "page") - Number(b.source === "page"));
   for (const j of waiting) {
     const r = await tryStart(j.id, { anyTime: j.source === "upload" });
     if (r === "started") break;

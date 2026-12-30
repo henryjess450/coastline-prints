@@ -39,5 +39,10 @@
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 12px; }
 .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 12px; }
 .bar i { display: block; height: 100%; background: var(--b); transition: width 0.6s; }
+.used { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.used dt { color: var(--dim); font-size: 14px; }
+.used dt + dd { font-size: 19px; font-weight: 600; }
+.used dd + dd { color: var(--dim); }
+.spent { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 12px; font-size: 14px; color: var(--dim); }
 .login { min-height: 75vh; display: grid; align-content: center; gap: 16px; max-width: 340px; margin: 0 auto; }
 @media (prefers-reduced-motion: reduce) { .shell * { transition: none; } }

@@ -1,6 +1,5 @@
 import { onDemand, printers } from "@config/printers";
 import { PrintNowPanel, type JobRow } from "@/components/admin/printing/PrintNowPanel";
-import { LucaSettings } from "@/components/admin/printing/LucaSettings";
 import { requireAdmin } from "@/lib/admin/auth";
 import { getPlateRef } from "@/lib/bambu/camera";
 import { filamentByMonth } from "@/lib/bambu/filament-log";
@@ -10,7 +9,6 @@ import { slicerReady } from "@/lib/bambu/slice";
 import { durationLabel } from "@/lib/bambu/window";
 import { getEffectiveConfig } from "@/lib/config/effective";
 import { db } from "@/lib/db";
-import { lucaSettings } from "@/lib/luca/auth";
 import { getPrinterService } from "@/lib/printers/service";
 
 export const metadata = { title: "Print now" };
@@ -58,7 +56,6 @@ export default async function PrintNowPage() {
   });
 
   return (
-    <div className="space-y-6">
     <PrintNowPanel
       printerId={printerId}
       printerName={printers.find((p) => p.id === printerId)?.name ?? printerId}
@@ -75,7 +72,5 @@ export default async function PrintNowPage() {
       ]}
       unprepared={waitingItems.filter((i) => !jobbed.has(i.id)).map((i) => ({ id: i.id, label: `${i.order.orderNumber} ${i.fileName}${i.quantity > 1 ? ` ×${i.quantity}` : ""}` }))}
     />
-      <LucaSettings {...(await lucaSettings())} />
-    </div>
   );
 }

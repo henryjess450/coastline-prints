@@ -800,7 +800,7 @@ model MachineJob {
   printerId   String
   /// What it is, for lists and the printer screen: "CP-1234 dragon.stl".
   title       String
-  /// "order" (prepared from a paid order), "upload" (the owner's own file) or "luca" (from /luca).
+  /// "order" (prepared from a paid order), "upload" (the owner's own file) or "page" (from a print page, see PrintPage).
   source      String
   orderId     String?
   orderItemId String?
@@ -830,6 +830,26 @@ model MachineJob {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  /// The print page it came from (source "page").
+  pageId      String?
+
   @@index([status])
   @@index([orderItemId])
+  @@index([pageId])
+}
+
+/// A private page (/for/<slug>) you give someone so they can print on the A1 Mini, with limits.
+model PrintPage {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  /// scrypt; nobody can log in until a password is set.
+  salt        String?
+  hash        String?
+  active      Boolean  @default(true)
+  /// Most prints ever, and per calendar month (shop time). null = no limit.
+  maxPrints   Int?
+  maxPerMonth Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

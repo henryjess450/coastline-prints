@@ -1,5 +1,5 @@
 import "server-only";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ const pick = (dir: string, ...names: string[]) => names.map((n) => path.join(dir
 type Item = { fileName: string; quantity: number; unitFactor: number; scaleX: number; scaleY: number; scaleZ: number; orientation: number; material: string; quality: string; supports?: boolean };
 
 /** Slices one order line (all its copies on one plate) and returns the .gcode.3mf bytes. */
-export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Array> {
+export async function sliceItem(model: Uint8Array, item: Item, onPart?: (part: number) => void): Promise<Uint8Array> {
   if (!slicerReady()) throw new SlicerNotSetUp("No slicer is set up on the server, so slice this one yourself and upload it.");
   const dir = process.env.SLICER_PROFILES!;
   const machine = pick(dir, "machine.json");
@@ -38,6 +38,7 @@ export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Arr
   if (!machine || !process_ || !filament) throw new SlicerNotSetUp(`The slicer presets folder is missing ${!machine ? "machine.json" : !process_ ? "process.json" : `filament-${item.material}.json`}.`);
 
   const work = await mkdtemp(path.join(tmpdir(), "slice-"));
+  const progress = onPart ? watchProgress(path.join(work, "progress"), onPart) : null;
   try {
     const parsed = parseModel(model);
     if (parsed.colors) throw new SlicerNotSetUp("Multicolour files need their colours set up in the slicer, so slice this one yourself and upload it.");
@@ -55,7 +56,7 @@ export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Arr
       process.env.SLICER_PATH!,
       // --export-3mf is a name inside --outputdir. Orca writes logs and settings to the working
       // folder and HOME, so both point at the scratch folder (the app's own folders are read-only).
-      ["--arrange", "1", "--orient", "0", "--slice", "1", "--load-settings", `${machine};${settings}`, "--load-filaments", filament, "--outputdir", work, "--export-3mf", path.basename(out), ...copies],
+      ["--arrange", "1", "--orient", "0", "--slice", "1", ...(progress ? ["--pipe", progress.pipe] : []), "--load-settings", `${machine};${settings}`, "--load-filaments", filament, "--outputdir", work, "--export-3mf", path.basename(out), ...copies],
       { timeout: 10 * 60_000, maxBuffer: 20 * 1024 * 1024, cwd: work, env: { ...process.env, HOME: work, XDG_RUNTIME_DIR: work } },
     ).catch((err: Error & { stderr?: string }) => {
       throw new Error(`The slicer stopped: ${(err.stderr || err.message).trim().split("\n").slice(-3).join(" ")}`.slice(0, 500));
@@ -63,8 +64,25 @@ export async function sliceItem(model: Uint8Array, item: Item): Promise<Uint8Arr
     if (!existsSync(out)) throw new Error("The slicer finished but didn't write a file (it may not fit on one plate).");
     return new Uint8Array(await readFile(out));
   } finally {
+    progress?.stop();
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** Orca writes {"total_percent": 34, ...} to a named pipe as it goes. Without mkfifo there's just no percentage. */
+function watchProgress(pipe: string, onPart: (part: number) => void) {
+  try {
+    execFileSync("mkfifo", [pipe], { stdio: "ignore" });
+  } catch {
+    return null;
+  }
+  const reader = spawn("cat", [pipe], { stdio: ["ignore", "pipe", "ignore"] });
+  reader.on("error", () => {});
+  reader.stdout.on("data", (d: Buffer) => {
+    const last = [...d.toString().matchAll(/"total_percent":\s*(\d+)/g)].pop();
+    if (last) onPart(Number(last[1]) / 100);
+  });
+  return { pipe, stop: () => void reader.kill() };
 }
 
 /** The customer's model at their size and orientation, as a binary STL (millimetres). */

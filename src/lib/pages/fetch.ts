@@ -54,7 +54,7 @@ export type Fetched = { status: number; type: string; name: string | null; body:
 
 const UA = "CoastlinePrints/1.0 (+https://coastlineprints.ca)";
 
-function once(url: URL, headers: Record<string, string>, maxBytes: number, signal: AbortSignal): Promise<Fetched & { location: string | null }> {
+function once(url: URL, headers: Record<string, string>, maxBytes: number, signal: AbortSignal, onPart?: (part: number) => void): Promise<Fetched & { location: string | null }> {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { lookup: publicLookup, headers: { "User-Agent": UA, Accept: "*/*", ...headers }, signal }, (res) => {
       const status = res.statusCode ?? 0;
@@ -74,6 +74,9 @@ function once(url: URL, headers: Record<string, string>, maxBytes: number, signa
         size += c.length;
         if (size > maxBytes) return tooBig();
         parts.push(c);
+        // Sites that don't say how big the file is get a bar that slows down as it goes.
+        const whole = Number(res.headers["content-length"] ?? 0);
+        onPart?.(whole ? size / whole : 1 - Math.exp(-size / 8_000_000));
       });
       res.on("end", () => resolve({ ...meta, body: new Uint8Array(Buffer.concat(parts)), location: null }));
       res.on("error", reject);
@@ -92,14 +95,14 @@ function fileNameOf(header: string | undefined) {
   }
 }
 
-export async function fetchPublic(raw: string | URL, opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number } = {}): Promise<Fetched> {
+export async function fetchPublic(raw: string | URL, opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; onPart?: (part: number) => void } = {}): Promise<Fetched> {
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 90_000);
   let url = checkUrl(raw);
   const origin = url.origin;
   try {
     for (let hop = 0; hop < 6; hop++) {
       // Login headers only ever go to the site they were meant for.
-      const r = await once(url, url.origin === origin ? (opts.headers ?? {}) : {}, opts.maxBytes ?? 100_000_000, signal);
+      const r = await once(url, url.origin === origin ? (opts.headers ?? {}) : {}, opts.maxBytes ?? 100_000_000, signal, opts.onPart);
       if (!r.location) return r;
       url = checkUrl(new URL(r.location, url));
     }

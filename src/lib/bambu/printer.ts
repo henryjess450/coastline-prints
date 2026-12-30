@@ -192,6 +192,15 @@ export function uploadTimeoutMs(bytes: number) {
   return Math.max(120_000, Math.ceil(bytes / 50_000) * 1000);
 }
 
+/** How far each file being sent has got (0 to 1), by its name on the printer. */
+const sending = new Map<string, number>();
+export const sentSoFar = (name: string) => sending.get(name) ?? null;
+
+/** Small pieces, so the count of what's been sent is what the printer has really taken. */
+function* pieces(bytes: Uint8Array, size = 32 * 1024) {
+  for (let i = 0; i < bytes.byteLength; i += size) yield Buffer.from(bytes.subarray(i, i + size));
+}
+
 export async function uploadToPrinter(printerId: string, name: string, bytes: Uint8Array) {
   const s = bambuSettings(printerId);
   if (!s) throw new Error("This printer isn't connected yet (see PRINTING.md).");
@@ -200,11 +209,14 @@ export async function uploadToPrinter(printerId: string, name: string, bytes: Ui
   const ftp = new FtpClient(uploadTimeoutMs(bytes.byteLength));
   try {
     await ftp.access({ host: s.host, port: 990, user: "bblp", password: s.code, secure: "implicit", secureOptions: { rejectUnauthorized: false } });
-    await ftp.uploadFrom(Readable.from(Buffer.from(bytes)), `/${name}`);
+    ftp.trackProgress((i) => sending.set(name, Math.min(1, i.bytes / bytes.byteLength)));
+    await ftp.uploadFrom(Readable.from(pieces(bytes), { objectMode: false }), `/${name}`);
   } catch (err) {
     if (err instanceof Error && err.message.includes("Timeout")) throw new Error(`The printer stopped answering while the file was sent (${(bytes.byteLength / 1e6).toFixed(1)} MB). Check it's on Wi-Fi and try again.`);
     throw err;
   } finally {
+    ftp.trackProgress();
+    sending.delete(name);
     ftp.close();
   }
 }

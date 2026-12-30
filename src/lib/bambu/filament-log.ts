@@ -13,12 +13,12 @@ type Spool = { type: string; color: string | null; name: string } | null;
  * prints the site started that finished. Prints started on the printer itself
  * aren't counted.
  */
-export async function filamentByMonth(months = 3, now = new Date()): Promise<FilamentMonth[]> {
+export async function filamentByMonth(months = 3, now = new Date(), pageId?: string): Promise<FilamentMonth[]> {
   const shopMonth = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: pickup.timeZone, year: "numeric", month: "2-digit" }).format(d).slice(0, 7);
   const [y, mo] = shopMonth(now).split("-").map(Number);
   // A day early, so the first month's shop-time start is surely included; the month key decides where each print goes.
   const since = new Date(Date.UTC(y, mo - months, 0));
-  const jobs = await db.machineJob.findMany({ where: { status: "DONE", finishedAt: { gte: since } }, select: { finishedAt: true, grams: true, filaments: true, spools: true } });
+  const jobs = await db.machineJob.findMany({ where: { status: "DONE", finishedAt: { gte: since }, ...(pageId ? { pageId } : {}) }, select: { finishedAt: true, grams: true, filaments: true, spools: true } });
   const byMonth = new Map<string, Map<string, FilamentUse>>();
   for (const j of jobs) {
     const month = shopMonth(j.finishedAt!);

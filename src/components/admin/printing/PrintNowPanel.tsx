@@ -271,7 +271,7 @@ function JobHeader({ j, small }: { j: JobRow; small?: boolean }) {
       <div className="min-w-0">
         <div className={cn("truncate font-medium", !small && "text-lg")}>{j.title}</div>
         <div className="text-xs text-muted">
-          {j.source === "upload" ? "Your file" : j.source === "luca" ? "Luca" : "Order"}
+          {j.source === "upload" ? "Your file" : j.source === "page" ? "Print page" : "Order"}
           {j.time && ` · about ${j.time}`}
           {j.grams ? ` · ${Math.round(j.grams)} g` : ""}
           {j.startAfter && j.status === "WAITING" && ` · starts ${new Date(j.startAfter).toLocaleString("en-CA", { timeZone: "America/Vancouver", weekday: "short", hour: "numeric", minute: "2-digit" })}`}
