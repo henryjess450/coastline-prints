@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
+import { Notifications } from "@/components/admin/Notifications";
+import { PlateClear } from "@/components/admin/printing/PlateClear";
 import { AmsSlots } from "@/components/admin/printing/AmsEditor";
 import { FilamentUsed } from "@/components/admin/printing/FilamentUsed";
 import { JobStarter, type Slot } from "@/components/admin/printing/JobStarter";
@@ -8,7 +10,7 @@ import { PrintProgressCard } from "@/components/orders/LivePrint";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/cn";
 
-export type Tab = "spools" | "schedule" | "ams" | "weekend" | "live" | "filament" | "alerts";
+export type Tab = "spools" | "schedule" | "ams" | "weekend" | "live" | "filament" | "alerts" | "plate";
 const TABS: { id: Tab; label: string }[] = [
   { id: "spools", label: "1 · Spool pick saves" },
   { id: "schedule", label: "2 · Schedule a print" },
@@ -17,6 +19,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "live", label: "5 · Live status for customers" },
   { id: "filament", label: "6 · Filament used" },
   { id: "alerts", label: "7 · Problem emails" },
+  { id: "plate", label: "8 · Plate button and notifications" },
 ];
 
 const slots: Slot[] = [
@@ -81,6 +84,15 @@ export function PrintingPreview({ tab, emails, weekend }: { tab: Tab; emails: { 
               <JobStarter filaments={[]} want={want} slots={slots} saved={[0]} onPick={fake} schedule scheduledAt="2026-11-30T15:00:00Z" onSchedule={fake} cameraSrc={null} anyTimeUntil="9:15 pm" goLabel="Start now" onGo={fake} />
             </Card>
           </>
+        )}
+
+        {tab === "plate" && (
+          <Card className="space-y-5 p-5">
+            <PlateClear printerId="a1-mini" saved={false} />
+            <PlateClear printerId="a1-mini" saved />
+            <Notifications publicKey="BPreview" compact />
+            <Notifications publicKey="BPreview" />
+          </Card>
         )}
 
         {tab === "ams" && (

@@ -6,6 +6,12 @@ import { AdminHero } from "@/components/admin/today/AdminHero";
 import { AllCaughtUp } from "@/components/admin/today/AllCaughtUp";
 import { TaskGroup } from "@/components/admin/today/TaskGroup";
 import { adminCards, adminClock } from "@/lib/admin/cards";
+import { onDemand } from "@config/printers";
+import { Notifications } from "@/components/admin/Notifications";
+import { PlateClear } from "@/components/admin/printing/PlateClear";
+import { plateOk } from "@/lib/bambu/plate-ok";
+import { bambuSettings } from "@/lib/bambu/printer";
+import { pushPublicKey } from "@/lib/notify/push";
 import { db } from "@/lib/db";
 import { money } from "@/lib/format";
 
@@ -17,6 +23,7 @@ export const metadata = { title: "Today" };
  */
 export default async function TodayPage() {
   const { now, weekAgo } = adminClock();
+  const [plateClear, pushKey] = await Promise.all([plateOk(onDemand.printerId), pushPublicKey()]);
   const [cards, etransfers, failedEmails, week] = await Promise.all([
     adminCards({ status: { not: "PICKED_UP" } }),
     db.etransferDeposit.count({ where: { status: "REVIEW" } }),
@@ -57,6 +64,10 @@ export default async function TodayPage() {
         }
       >
         <div className="mx-auto max-w-6xl px-4 pb-32 pt-12 sm:px-6">
+          <div className="mb-10 space-y-3">
+            {bambuSettings(onDemand.printerId) && <PlateClear printerId={onDemand.printerId} saved={plateClear} />}
+            <Notifications publicKey={pushKey} compact />
+          </div>
           <SeaSection id="todo" label="Needs you" title={todo ? "Your to-do list" : "Nothing to do"} intro={todo ? "Most urgent first. Tap the button on a card to move it along." : undefined}>
             {(etransfers > 0 || failedEmails > 0) && (
               <div className="mb-10 flex flex-wrap gap-3">

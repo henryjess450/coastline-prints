@@ -8,13 +8,15 @@ import { isOutOfService } from "@/lib/printers/service";
 import { getStorage } from "@/lib/storage";
 import { checkPlate } from "./camera";
 import { notifyPrintFinished, notifyPrintStarted } from "./notify";
-import { brandPrintFile, screenTitle } from "./screen";
+import { brandPrintFile, screenTitle, screenName } from "./screen";
 import { isLightLabOrder } from "@/lib/shop/brand";
 import { madeToOrder, matchSpools, pickPrintFile, SHOP_PRINTER_ID } from "./shop-print";
 import { isIdle, printerLive, removeFromPrinter, startOnPrinter, uploadToPrinter } from "./printer";
 import { readSliced, type SlicedPlate } from "./sliced";
 import { sliceItem, SlicerNotSetUp } from "./slice";
-import { checkWindow, whenLabel } from "./window";
+import { forgetPlateOk, plateOk, savePlateOk } from "./plate-ok";
+import { checkWindow, clockLabel, whenLabel } from "./window";
+import { pushOwner } from "@/lib/notify/push";
 
 /*
  * Prints sent to a networked printer. Each one is a MachineJob:
@@ -181,10 +183,13 @@ export async function prepareShopJobs(opts: { orderId?: string } = {}) {
   return made;
 }
 
+const PRINT_NOW = "/admin/print-now";
+
 /** Emails you "print this?" (through the outbox, so a mail hiccup retries). */
 async function queueAsk(jobId: string) {
   await db.outboxJob.create({ data: { kind: "email", template: "print-approval", payload: JSON.stringify({ orderId: "", jobId }), dedupeKey: `print-approval:${jobId}` } }).catch(() => {});
-  await db.machineJob.update({ where: { id: jobId }, data: { askedAt: new Date() } });
+  const job = await db.machineJob.update({ where: { id: jobId }, data: { askedAt: new Date() } });
+  await pushOwner({ title: job.status === "NEEDS_FILE" ? "An order needs a sliced file" : "Print this?", body: job.title, url: PRINT_NOW, tag: `print-${jobId}` }, `push:ask:${jobId}`);
 }
 
 // ── Saying yes / no ──────────────────────────────────────────────────────
@@ -295,11 +300,12 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
     if (other) return "busy";
 
     // Never start on top of something: the camera must see an empty plate (or you said it's clear).
-    if (!opts.plateConfirmed) {
+    if (!opts.plateConfirmed && !(await plateOk(job.printerId, live.job))) {
       const plate = await checkPlate(job.printerId);
       if (!plate.clear) {
         await db.machineJob.update({ where: { id: jobId }, data: { error: `Waiting for a clear build plate. ${plate.reason}` } });
         await db.outboxJob.create({ data: { kind: "email", template: "plate-blocked", payload: JSON.stringify({ orderId: "", jobId }), dedupeKey: `plate-blocked:${jobId}` } }).catch(() => {});
+        await pushOwner({ title: "Clear the plate", body: `${job.title} is waiting. Press "The plate is clear" when it is.`, url: PRINT_NOW, tag: `print-${jobId}` }, `push:plate:${jobId}`);
         return "plate";
       }
     }
@@ -314,6 +320,9 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
       await uploadToPrinter(job.printerId, name, bytes);
       await startOnPrinter(job.printerId, { name, plate: job.plate, amsMapping: JSON.parse(job.amsMapping ?? "[0]") as number[], title });
       await db.machineJob.update({ where: { id: jobId }, data: { status: "PRINTING", startedAt: new Date(), error: null } });
+      await forgetPlateOk(job.printerId); // it isn't clear now
+      const who = await pageWho(job);
+      if (who) await pushOwner({ title: `${who.name} is printing`, body: `${who.what}${job.printSeconds ? `. Done around ${clockLabel(new Date(Date.now() + job.printSeconds * 1000))}` : ""}`, url: PRINT_NOW, tag: `print-${jobId}` }, `push:started:${jobId}`);
       if (job.orderId) await notifyPrintStarted(job.orderId).catch((err) => logError("machine:notify-start", err));
       return "started";
     } catch (err) {
@@ -328,10 +337,21 @@ async function tryStart(jobId: string, opts: StartOpts = {}): Promise<"started" 
   }
 }
 
-/** Orders: the Coastline (or LightLab) badge as the plate picture and "CP-1234 · Sam R." as the print name. Never blocks a print. */
-async function forTheScreen(job: { orderId: string | null; plate: number; title: string }, bytes: Uint8Array) {
-  if (!job.orderId) return { bytes, title: job.title };
+/** Prints from a print page: whose it is and what it is ("Luca Arduini", "Sealed Envelope"). */
+export async function pageWho(job: { pageId: string | null; title: string }) {
+  const page = job.pageId ? await db.printPage.findUnique({ where: { id: job.pageId }, select: { name: true } }) : null;
+  return page ? { name: page.name, what: job.title.startsWith(`${page.name}: `) ? job.title.slice(page.name.length + 2) : job.title } : null;
+}
+
+/**
+ * The badge as the plate picture and the person in the print's name: "CP-1234 · Sam R." with the
+ * Coastline (or LightLab) badge for orders, "Luca A. · Sealed Envelope" for print pages. Never blocks a print.
+ */
+async function forTheScreen(job: { orderId: string | null; pageId: string | null; plate: number; title: string }, bytes: Uint8Array) {
   try {
+    const page = await pageWho(job);
+    if (page) return { bytes: await brandPrintFile(bytes, job.plate, { orderNumber: page.what, name: page.name }), title: [screenName(page.name), page.what].filter(Boolean).join(" · ").slice(0, 60) };
+    if (!job.orderId) return { bytes, title: job.title };
     const order = await db.order.findUnique({ where: { id: job.orderId }, select: { orderNumber: true, customerName: true, items: { select: { productId: true, printerId: true } } } });
     if (!order) return { bytes, title: job.title };
     const who = { orderNumber: order.orderNumber, name: order.customerName, brand: isLightLabOrder(order.items) ? ("lightlab" as const) : ("coastline" as const) };
@@ -395,19 +415,41 @@ const watching: Record<string, { percent: number; since: number; seen: number }>
 /** Emails the "print problem" alert, once per job for each kind of problem. */
 async function printProblem(jobId: string, kind: "failed" | "error" | "stuck" | "offline", detail: string, percent: number) {
   await db.outboxJob.create({ data: { kind: "email", template: "print-problem", payload: JSON.stringify({ orderId: "", jobId, kind, detail, percent }), dedupeKey: `print-problem:${kind}:${jobId}` } }).catch(() => {});
+  const job = await db.machineJob.findUnique({ where: { id: jobId }, select: { title: true } });
+  const title = { failed: "A print failed", error: "The printer has a problem", stuck: "A print looks stuck", offline: "The printer went quiet" }[kind];
+  await pushOwner({ title, body: `${job?.title ?? "A print"}${percent ? ` (${percent}%)` : ""}`, url: PRINT_NOW, tag: `print-${jobId}` }, `push:problem:${kind}:${jobId}`);
+}
+
+/** Starts the first waiting print that can go now, and says which. */
+async function startNext() {
+  const waiting = await db.machineJob.findMany({ where: { status: "WAITING" }, orderBy: { approvedAt: "asc" } });
+  // Paid orders and your own files go ahead of prints from print pages.
+  waiting.sort((a, b) => Number(a.source === "page") - Number(b.source === "page"));
+  for (const j of waiting) if ((await tryStart(j.id, { anyTime: j.source === "upload" })) === "started") return j.title;
+  return null;
+}
+
+/** "The plate is clear": saved for the next print, which starts straight away if one's waiting and it's allowed to. */
+export async function sayPlateClear(printerId: string): Promise<{ ok: true; message: string; saved: boolean } | { ok: false; error: string }> {
+  const live = await printerLive(printerId);
+  if (!live.online) return { ok: false, error: "The printer is off or offline right now." };
+  if (!isIdle(live)) return { ok: false, error: "It's printing right now. Press this once that print is off the plate." };
+  await savePlateOk(printerId, live.job);
+  await db.machineJob.updateMany({ where: { printerId, status: "WAITING", error: { startsWith: "Waiting for a clear build plate" } }, data: { error: null } });
+  const started = await startNext();
+  return started ? { ok: true, message: `Started ${started}.`, saved: false } : { ok: true, message: "Saved. The next print goes by itself.", saved: true };
 }
 
 /** Every minute: prepare new orders, start waiting jobs, notice finished ones. */
 export async function machineTick() {
   if (onDemand.autoPrepare) await prepareOrderJobs().catch((err) => logError("machine:prepare", err));
   if (onDemand.autoPrepare) await prepareShopJobs().catch((err) => logError("machine:prepare-shop", err));
-  const waiting = await db.machineJob.findMany({ where: { status: "WAITING" }, orderBy: { approvedAt: "asc" } });
-  // Paid orders and your own files go ahead of prints from print pages.
-  waiting.sort((a, b) => Number(a.source === "page") - Number(b.source === "page"));
-  for (const j of waiting) {
-    const r = await tryStart(j.id, { anyTime: j.source === "upload" });
-    if (r === "started") break;
+  // Something started on the printer itself: whatever you said about the plate is out of date.
+  if (await plateOk(onDemand.printerId)) {
+    const live = await printerLive(onDemand.printerId, 0);
+    if (live.online && !isIdle(live)) await forgetPlateOk(onDemand.printerId);
   }
+  await startNext();
   const printing = await db.machineJob.findMany({ where: { status: "PRINTING" } });
   for (const j of printing) {
     const live = await printerLive(j.printerId, 0);
@@ -421,6 +463,7 @@ export async function machineTick() {
     if (!j.startedAt || Date.now() - j.startedAt.getTime() < 3 * 60_000) continue;
     if (live.state === "FINISH" || live.state === "IDLE") {
       await db.machineJob.update({ where: { id: j.id }, data: { status: "DONE", finishedAt: new Date() } });
+      await pushOwner({ title: "Print finished", body: `${j.title}. Take it off, then press "The plate is clear".`, url: PRINT_NOW, tag: `print-${j.id}` }, `push:done:${j.id}`);
       if (j.orderId) await notifyPrintFinished(j.orderId).catch((err) => logError("machine:notify-done", err));
     } else if (live.state === "FAILED") {
       const why = live.printError ? `The printer stopped it (error ${live.printError}).` : "The printer stopped the print.";

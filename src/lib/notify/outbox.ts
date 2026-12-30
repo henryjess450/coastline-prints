@@ -13,7 +13,9 @@ import { STAND_SLIPS, type StandSlip } from "@/lib/receipt/stand";
 import { quietUntil } from "@/lib/receipt/quiet";
 import { findOrCreateSquareCustomer, updateSquareCustomer } from "@/lib/square/customers";
 import { profileFor } from "@/lib/account/profile";
+import { money } from "@/lib/format";
 import { postDiscordNewOrder } from "./discord";
+import type { PushMessage } from "./push";
 
 /**
  * Durable notification queue. Jobs are written in the same transaction as
@@ -31,7 +33,7 @@ export function backoffMs(attempts: number) {
   return BACKOFF_MIN[Math.min(attempts - 1, BACKOFF_MIN.length - 1)] * 60_000;
 }
 
-type Payload = { orderId: string; productId?: string; variantId?: string; left?: number; requestId?: string; checkoutId?: string; giftId?: string; codeId?: string; customerId?: string; broadcastId?: string; note?: string | null; test?: boolean; signIn?: boolean; slip?: string; marketId?: string | null; commissionId?: string; holdId?: string; jobId?: string; hours?: string };
+type Payload = { orderId: string; productId?: string; variantId?: string; left?: number; requestId?: string; checkoutId?: string; giftId?: string; codeId?: string; customerId?: string; broadcastId?: string; note?: string | null; test?: boolean; signIn?: boolean; slip?: string; marketId?: string | null; commissionId?: string; holdId?: string; jobId?: string; hours?: string; message?: PushMessage };
 
 let running: Promise<ProcessResult> | null = null;
 export type ProcessResult = { sent: number; failed: number; retrying: number };
@@ -57,6 +59,11 @@ async function run({ limit = 25, mailer, now = new Date() }: { limit?: number; m
     const morning = isAutoReceipt(job) ? quietUntil(now) : null;
     if (morning) {
       await db.outboxJob.updateMany({ where: { id: job.id, status: { in: ["PENDING", "SENDING"] } }, data: { status: "PENDING", nextAttemptAt: morning } });
+      continue;
+    }
+    // A notification hours late is only confusing (it's in the admin anyway).
+    if (job.kind === "push" && now.getTime() - job.createdAt.getTime() > 2 * 60 * 60_000) {
+      await db.outboxJob.updateMany({ where: { id: job.id }, data: { status: "SENT", lastError: "Too old to send." } });
       continue;
     }
     // Claim with a conditional update so two workers can never send the same job.
@@ -205,9 +212,20 @@ async function deliver(kind: string, template: string, payload: Payload, jobId: 
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }
+  if (kind === "push" && template === "push") {
+    const { deliverPush } = await import("./push");
+    if (payload.message) await deliverPush(payload.message);
+    return;
+  }
   const data = await loadOrderEmailData(payload.orderId);
   if (!data) throw new UnknownJobError(`Order ${payload.orderId} not found`);
 
+  if (kind === "push") {
+    if (template !== "push-new-order") throw new UnknownJobError(`Unknown notification ${template}`);
+    const { deliverPush } = await import("./push");
+    await deliverPush({ title: `New order ${data.orderNumber}`, body: `${data.customerName} · ${money(data.totalCents)}`, url: `/admin/orders/${payload.orderId}`, tag: `order-${payload.orderId}` });
+    return;
+  }
   if (kind === "discord") {
     if (template !== "discord-new-order") throw new UnknownJobError(`Unknown Discord template ${template}`);
     return postDiscordNewOrder(data);

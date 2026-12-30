@@ -18,6 +18,8 @@ const LABELS: Record<string, string> = {
   printed: "Printed email",
   "pickup-changed": "New pickup time email",
   "discord-new-order": "Discord message",
+  push: "Notification to your phone",
+  "push-new-order": "Notification to your phone",
   "order-receipt": "Printed receipt",
   "code-slip": "Printed coupon or gift card slip",
   "scan-stub": "Printed scan stub",

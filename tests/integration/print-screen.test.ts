@@ -34,5 +34,7 @@ describe("printer screen badge", () => {
     const dir = process.env.SCREEN_PREVIEW_DIR!;
     writeFileSync(`${dir}/coastline.png`, await renderBadge({ orderNumber: "CP-2611-K4QD", name: "Sam Rivers" }));
     writeFileSync(`${dir}/lightlab.png`, await renderBadge({ orderNumber: "LL-2611-M7PX", name: "Jordan Lee", brand: "lightlab" }));
+    writeFileSync(`${dir}/page.png`, await renderBadge({ orderNumber: "VANTA Balisong Butterfly Knife Trainer", name: "Luca Arduini" }));
+    writeFileSync(`${dir}/page-small.png`, await renderBadge({ orderNumber: "Sealed Envelope", name: "Luca Arduini", size: 128 }));
   });
 });

@@ -32,7 +32,15 @@ function flat(name, seen = []) {
   const j = byName.get(name);
   if (!j) throw new Error(`No preset named "${name}" (from ${seen.join(" → ") || "the list below"})`);
   const base = j.inherits ? flat(j.inherits, [...seen, name]) : {};
-  return { ...base, ...j };
+  // Bambu printers keep their own start, end and filament-change G-code in separate files that
+  // "include" names. Without them you get the generic ones: wrong for the A1 Mini (no AMS load, a
+  // purge line past the plate's edge, and a full calibration before every print).
+  const parts = [j.include ?? []].flat().map((n) => {
+    const part = { ...flat(n, [...seen, name]) };
+    for (const k of ["name", "type", "from", "instantiation", "setting_id"]) delete part[k];
+    return part;
+  });
+  return Object.assign({}, base, ...parts, j);
 }
 
 /** The first preset whose name matches, so small renames between Orca versions don't break the build. */
@@ -45,9 +53,10 @@ function find(type, ...patterns) {
   throw new Error(`No ${type} preset matching ${patterns.join(" or ")}. A1 mini ones: ${near.join(" | ") || "none"}`);
 }
 
-function write(file, name) {
-  const j = flat(name);
+function write(file, name, extra = {}) {
+  const j = { ...flat(name), ...extra };
   delete j.inherits;
+  delete j.include;
   j.from = "User";
   j.is_custom_defined = "0";
   writeFileSync(path.join(out, file), JSON.stringify(j, null, 2));
@@ -57,11 +66,13 @@ function write(file, name) {
 mkdirSync(out, { recursive: true });
 const machine = find("machine", /^Bambu Lab A1 mini 0\.4 nozzle$/);
 write("machine.json", machine);
+// The plate the A1 Mini comes with. Orca assumes a Cool Plate otherwise: a 35° bed PLA won't stick to, and no PETG at all.
+const plate = { curr_bed_type: "Textured PEI Plate" };
 // Qualities from config/pricing.ts.
-write("process-draft.json", find("process", /^0\.28mm Extra Draft @BBL A1M$/, /^0\.28mm .*@BBL A1M$/));
-write("process-standard.json", find("process", /^0\.20mm Standard @BBL A1M$/, /^0\.20mm .*@BBL A1M$/));
-write("process.json", find("process", /^0\.20mm Standard @BBL A1M$/, /^0\.20mm .*@BBL A1M$/));
-write("process-fine.json", find("process", /^0\.12mm Fine @BBL A1M$/, /^0\.12mm .*@BBL A1M$/));
+write("process-draft.json", find("process", /^0\.28mm Extra Draft @BBL A1M$/, /^0\.28mm .*@BBL A1M$/), plate);
+write("process-standard.json", find("process", /^0\.20mm Standard @BBL A1M$/, /^0\.20mm .*@BBL A1M$/), plate);
+write("process.json", find("process", /^0\.20mm Standard @BBL A1M$/, /^0\.20mm .*@BBL A1M$/), plate);
+write("process-fine.json", find("process", /^0\.12mm Fine @BBL A1M$/, /^0\.12mm .*@BBL A1M$/), plate);
 // Materials the A1 Mini runs (config/printers.ts).
 write("filament-PLA.json", find("filament", /^Bambu PLA Basic @BBL A1M$/, /^Bambu PLA Basic @BBL A1M/, /^Generic PLA @BBL A1M/));
 write("filament-PETG.json", find("filament", /^Bambu PETG HF @BBL A1M$/, /^Bambu PETG Basic @BBL A1M/, /^Generic PETG @BBL A1M/, /^Generic PETG.*@BBL A1M/));

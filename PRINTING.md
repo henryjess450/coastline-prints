@@ -19,6 +19,15 @@ something.
   Change the times in `config/printers.ts` (`onDemand`). To run any
   print later than that, tick **Print it anyway** in Print now. It's remembered
   while the print waits for its time, the printer or a clear plate.
+- **"The plate is clear":** press it on Today or Print now and the next print goes without asking the
+  camera. It's used up by whatever prints next, even something started on the printer itself.
+- **No calibrating every time:** the bed isn't probed before each print; the printer uses the map it saved
+  last time. After moving the printer or changing the nozzle, run Calibration on its screen. (Bambu's own
+  start routine still does a few seconds of vibration check; there's no switch for that.)
+- **Presets:** `slicer/presets` is the A1 Mini's own routines on the Textured PEI Plate, made by
+  `scripts/slicer/presets.mjs`. For another plate, change `curr_bed_type` there.
+- **Notifications:** Admin > Settings > Notifications, on each phone or computer. An iPhone needs the
+  admin added to its Home Screen first (Safari > Share > Add to Home Screen) and opened from there.
 - **Clear plate only:** before anything starts, the site takes a picture with
   the printer's camera and compares it with a photo of the empty plate. If
   anything is on the plate, it doesn't start. You get an email, and it starts

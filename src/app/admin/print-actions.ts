@@ -4,7 +4,8 @@ import { printers } from "@config/printers";
 import { requireAdmin } from "@/lib/admin/auth";
 import { logError } from "@/lib/api";
 import { savePlateRef, savePlateSettings, type PlateArea } from "@/lib/bambu/camera";
-import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, scheduleWaiting, setWaitingSlots, startOrderPrint, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
+import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, sayPlateClear, scheduleWaiting, setWaitingSlots, startOrderPrint, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
+import { forgetPlateOk } from "@/lib/bambu/plate-ok";
 import { AMS_MATERIALS, controlPrinter, setAmsSlot } from "@/lib/bambu/printer";
 import { db } from "@/lib/db";
 import { setPrinterService } from "@/lib/printers/service";
@@ -30,6 +31,17 @@ export async function goAction(jobId: string, amsMapping: number[], opts: { anyT
   const startAt = opts.startAt ? new Date(opts.startAt) : undefined;
   const r = job?.status === "WAITING" ? await startWaitingNow(jobId, { anyTime: opts.anyTime, plateConfirmed: opts.plateConfirmed }, amsMapping) : await goJob(jobId, amsMapping, { ...opts, startAt });
   revalidatePath(PATH);
+  return r;
+}
+
+/** "The plate is clear": saved for whatever prints next. */
+export async function plateClearAction(printerId: string, clear: boolean): Promise<Awaited<ReturnType<typeof sayPlateClear>>> {
+  await requireAdmin();
+  if (!printers.some((p) => p.id === printerId)) return { ok: false, error: "Unknown printer." };
+  if (!clear) await forgetPlateOk(printerId);
+  const r = clear ? await sayPlateClear(printerId) : { ok: true as const, message: "The camera checks the plate again.", saved: false };
+  revalidatePath(PATH);
+  revalidatePath("/admin");
   return r;
 }
 

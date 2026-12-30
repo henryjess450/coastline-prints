@@ -3,6 +3,8 @@ import { MaterialsEditor } from "@/components/admin/MaterialsEditor";
 import { PricingForm } from "@/components/admin/PricingForm";
 import { SeasonPicker } from "@/components/admin/SeasonPicker";
 import { getSeason } from "@/lib/season";
+import { Notifications } from "@/components/admin/Notifications";
+import { pushPublicKey } from "@/lib/notify/push";
 import { Card } from "@/components/ui/Card";
 import { requireAdmin } from "@/lib/admin/auth";
 import { getEffectiveConfig } from "@/lib/config/effective";
@@ -18,6 +20,12 @@ export default async function SettingsPage() {
   return (
     <div className="space-y-6">
       <h1 className="font-display text-3xl font-bold">Settings</h1>
+
+      <Card className="p-5 sm:p-6" id="notifications">
+        <h2 className="font-display text-lg font-semibold">Notifications</h2>
+        <p className="mb-4 mt-1 text-sm text-muted">On this phone or computer: when someone prints from their page, a print finishes or has a problem, the plate needs clearing, or an order comes in.</p>
+        <Notifications publicKey={await pushPublicKey()} />
+      </Card>
 
       <Card className="p-5 sm:p-6">
         <h2 className="font-display text-lg font-semibold">Site theme</h2>
@@ -39,7 +47,7 @@ export default async function SettingsPage() {
         <h2 className="mb-2 font-display text-lg font-semibold text-fg">Other settings</h2>
         <p>
           Pickup hours and closed days: <code className="font-mono">config/pickup.ts</code>. Printers: <code className="font-mono">config/printers.ts</code>. Passwords and keys: <code className="font-mono">.env</code>. After editing a
-          file, rebuild with <code className="font-mono">docker compose up -d --build</code>.
+          file, run <code className="font-mono">npm run deploy</code> on the Mac.
         </p>
       </Card>
     </div>

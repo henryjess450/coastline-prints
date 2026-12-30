@@ -9,7 +9,8 @@ import { loadFonts } from "@/lib/receipt/render";
  * What the A1 Mini's screen shows while it prints an order: the printer takes
  * the plate picture from the print file, so we swap it for a Coastline badge
  * (logo, the customer's first name and last initial, the order number) and
- * name the print "CP-1234-ABCD · Sam R.". The pause and stop buttons are the
+ * name the print "CP-1234-ABCD · Sam R.". Print pages get the same badge with
+ * the person's name and what they're printing. The pause and stop buttons are the
  * printer's own and stay as they are.
  */
 
@@ -49,6 +50,9 @@ export async function renderBadge(opts: { orderNumber: string; name: string; siz
   const k = size / 512;
   const fonts = loadFonts();
   const name = screenName(opts.name);
+  // An order number, or what's printing (which can be long).
+  const line = opts.orderNumber.length > 26 ? `${opts.orderNumber.slice(0, 25).trimEnd()}…` : opts.orderNumber;
+  const small = line.length > 16 ? 0.68 : 1;
   const ll = opts.brand === "lightlab" ? LIGHTLAB : null;
   const bg = ll?.bg ?? NAVY;
   const tree = (
@@ -58,7 +62,7 @@ export async function renderBadge(opts: { orderNumber: string; name: string; siz
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={brandImage(ll.logo)} width={420 * k} height={165 * k} alt="" style={{ marginBottom: 18 * k }} />
           {name && <div style={{ display: "flex", color: ll.name, fontSize: (name.length > 10 ? 64 : 80) * k, fontWeight: 700, lineHeight: 1.1, marginTop: 8 * k }}>{name}</div>}
-          <div style={{ display: "flex", color: ll.number, fontSize: 46 * k, fontWeight: 400, marginTop: 10 * k, letterSpacing: 1 * k }}>{opts.orderNumber}</div>
+          <div style={{ display: "flex", color: ll.number, fontSize: 46 * small * k, fontWeight: 400, marginTop: 10 * k, letterSpacing: 1 * k }}>{line}</div>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -70,7 +74,7 @@ export async function renderBadge(opts: { orderNumber: string; name: string; siz
           {/* The white "ticket" card with the name and order number. */}
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 420 * k, background: "#ffffff", borderRadius: 26 * k, padding: `${22 * k}px 0`, marginTop: 30 * k }}>
             {name && <div style={{ display: "flex", color: NAVY, fontSize: (name.length > 10 ? 60 : 76) * k, fontWeight: 700, lineHeight: 1.1 }}>{name}</div>}
-            <div style={{ display: "flex", color: "#3a6f9c", fontSize: 40 * k, fontWeight: 400, marginTop: 6 * k }}>{opts.orderNumber}</div>
+            <div style={{ display: "flex", color: "#3a6f9c", fontSize: 40 * small * k, fontWeight: 400, marginTop: 6 * k }}>{line}</div>
           </div>
         </div>
       )}

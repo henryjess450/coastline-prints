@@ -44,6 +44,7 @@ const jobLabel: Record<string, string> = {
   printed: "Printed email",
   "pickup-changed": "New pickup time email",
   "discord-new-order": "Discord message",
+  "push-new-order": "Notification to your phone",
   "order-receipt": "Printed receipt",
 };
 

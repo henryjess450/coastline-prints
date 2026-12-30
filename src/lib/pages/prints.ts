@@ -4,10 +4,11 @@ import { materials, type MaterialId } from "@config/materials";
 import { onDemand, printers, SAFETY_MARGIN_MM } from "@config/printers";
 import { logError } from "@/lib/api";
 import type { PrintPage } from "@/generated/prisma/client";
-import { approveJob, attachFile, declineJob, printerFileName, type JobFilament } from "@/lib/bambu/jobs";
+import { approveJob, attachFile, declineJob, pageWho, printerFileName, type JobFilament } from "@/lib/bambu/jobs";
 import { isIdle, printerLive, sentSoFar } from "@/lib/bambu/printer";
 import { placedStl, sliceItem, slicerReady } from "@/lib/bambu/slice";
 import { durationLabel, whenLabel } from "@/lib/bambu/window";
+import { pushOwner } from "@/lib/notify/push";
 import { db } from "@/lib/db";
 import { isZip, parse3mf } from "@/lib/model/threemf";
 import { parseStl } from "@/lib/stl/parse";
@@ -189,6 +190,11 @@ export async function printIt(page: PrintPage, jobId: string, slot: number, colo
   const r = await withTurn(page, jobId, () => approveJob(jobId, [slot]));
   if ("refused" in r) throw new PageError(r.refused);
   if (!r.result.ok) throw new PageError(r.result.error);
+  // Started ones tell you themselves (jobs.ts).
+  const now = await mine(page, jobId);
+  if (now?.status !== "WAITING") return;
+  const why = now.startAfter ? `Starts ${whenLabel(now.startAfter)}.` : now.error ? "Waiting for a clear plate." : "Waiting for the printer.";
+  await pushOwner({ title: `${page.name} sent a print`, body: `${(await pageWho(now))?.what ?? now.title}. ${why}`, url: "/admin/print-now", tag: `print-${jobId}` }, `push:sent:${jobId}`);
 }
 
 /** printIt with progress for the loading screen, ending in what happened. */

@@ -24,3 +24,35 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || req.mode !== "navigate" || new URL(req.url).origin !== self.location.origin) return;
   event.respondWith(fetch(req).catch(() => caches.match(OFFLINE_URL).then((r) => r || Response.error())));
 });
+
+// Notifications for the admin app (src/lib/notify/push.ts sends them).
+self.addEventListener("push", (event) => {
+  let m = {};
+  try {
+    m = event.data.json();
+  } catch {
+    /* shown with the default words */
+  }
+  event.waitUntil(
+    self.registration.showNotification(m.title || "Coastline Prints", {
+      body: m.body || "",
+      tag: m.tag || undefined,
+      renotify: !!m.tag,
+      icon: "/icons/icon-192.png",
+      data: { url: m.url || "/admin" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || "/admin", self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+      const open = windows.find((w) => new URL(w.url).pathname.startsWith("/admin"));
+      if (!open) return self.clients.openWindow(url);
+      await open.focus();
+      return open.navigate(url).catch(() => self.clients.openWindow(url));
+    }),
+  );
+});

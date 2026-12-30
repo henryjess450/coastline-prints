@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 
-const fake = vi.hoisted(() => ({ idle: true, plateClear: true, started: [] as unknown[] }));
+const fake = vi.hoisted(() => ({ idle: true, plateClear: true, job: "", started: [] as unknown[] }));
 vi.mock("@/lib/bambu/printer", () => ({
   bambuSettings: () => ({ host: "x", serial: "x", code: "x" }),
-  printerLive: async () => ({ configured: true, online: true, state: fake.idle ? "IDLE" : "RUNNING", percent: 0, remainingMin: 0, job: "", slots: [], loaded: null, error: null, updatedAt: Date.now() }),
+  printerLive: async () => ({ configured: true, online: true, state: fake.idle ? "IDLE" : "RUNNING", percent: 0, remainingMin: 0, job: fake.job, slots: [], loaded: null, error: null, updatedAt: Date.now() }),
   isIdle: (l: { state: string }) => l.state === "IDLE",
   uploadToPrinter: async () => {},
   removeFromPrinter: async () => 0,
@@ -14,7 +14,7 @@ vi.mock("@/lib/bambu/printer", () => ({
 vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
 
 const { db } = await import("@/lib/db");
-const { approveJob, createUploadJob, machineTick, scheduleWaiting, startWaitingNow } = await import("@/lib/bambu/jobs");
+const { approveJob, createUploadJob, machineTick, sayPlateClear, scheduleWaiting, startWaitingNow } = await import("@/lib/bambu/jobs");
 const { setPrinterService } = await import("@/lib/printers/service");
 
 const sliced = (seconds: number) =>
@@ -27,6 +27,8 @@ beforeEach(async () => {
   fake.idle = true;
   fake.plateClear = true;
   fake.started = [];
+  fake.job = "";
+  await db.setting.deleteMany({ where: { key: { startsWith: "plate-clear" } } });
   await db.machineJob.updateMany({ where: { status: { in: ["PRINTING", "STARTING", "WAITING"] } }, data: { status: "DONE" } });
   await setPrinterService("a1-mini", null);
 });
@@ -122,5 +124,47 @@ describe("print it anyway, past the cutoff", () => {
     fake.idle = fake.plateClear = true;
     await machineTick();
     expect(fake.started).toHaveLength(1);
+  });
+});
+
+describe('"The plate is clear"', () => {
+  const file = () => createUploadJob("a1-mini", "next.gcode.3mf", sliced(600));
+
+  it("is saved for the next print, once, without asking the camera", async () => {
+    fake.plateClear = false; // the camera disagrees
+    expect(await sayPlateClear("a1-mini")).toMatchObject({ ok: true, saved: true });
+    await approveJob((await file()).id, [0], { anyTime: true });
+    expect(fake.started).toHaveLength(1);
+    await db.machineJob.updateMany({ where: { status: "PRINTING" }, data: { status: "DONE" } });
+    await approveJob((await file()).id, [0], { anyTime: true });
+    expect(fake.started).toHaveLength(1);
+  });
+
+  it("starts a print that was waiting for it straight away", async () => {
+    fake.plateClear = false;
+    const job = await file();
+    await approveJob(job.id, [0], { anyTime: true });
+    expect(await sayPlateClear("a1-mini")).toMatchObject({ ok: true, saved: false, message: "Started next." });
+    expect(fake.started).toHaveLength(1);
+  });
+
+  it("can't be pressed mid-print, and is forgotten if something else prints first", async () => {
+    fake.plateClear = false;
+    fake.idle = false;
+    expect((await sayPlateClear("a1-mini")).ok).toBe(false);
+    fake.idle = true;
+    fake.job = "vase";
+    await sayPlateClear("a1-mini");
+    fake.idle = false; // started on the printer itself
+    await machineTick();
+    fake.idle = true;
+    await approveJob((await file()).id, [0], { anyTime: true });
+    // And if the site was off while it printed, the printer's last job gives it away.
+    await sayPlateClear("a1-mini").then(() => db.machineJob.updateMany({ where: { status: "PRINTING" }, data: { status: "DONE" } }));
+    fake.started = [];
+    await sayPlateClear("a1-mini");
+    fake.job = "a different print";
+    await approveJob((await file()).id, [0], { anyTime: true });
+    expect(fake.started).toEqual([]);
   });
 });

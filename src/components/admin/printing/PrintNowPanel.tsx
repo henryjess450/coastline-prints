@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import type { FilamentMonth } from "@/lib/bambu/filament-log";
 import { AmsSlots, type Palette } from "./AmsEditor";
 import { FilamentUsed } from "./FilamentUsed";
+import { PlateClear } from "./PlateClear";
 import { CameraImage, JobStarter, type Filament, type Slot } from "./JobStarter";
 
 export type JobRow = {
@@ -28,7 +29,7 @@ export type JobRow = {
   at: string;
 };
 
-type Live = { configured: boolean; online: boolean; state: string; percent: number; remainingMin: number; job: string; slots: Slot[]; loaded: number | null; error: string | null };
+type Live = { configured: boolean; online: boolean; state: string; percent: number; remainingMin: number; job: string; slots: Slot[]; loaded: number | null; error: string | null; plateClear?: boolean };
 type Area = { x: number; y: number; w: number; h: number };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -109,7 +110,7 @@ export function PrintNowPanel(p: {
         <div>
           <h1 className="font-display text-3xl font-bold">Print now</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
-            Send a print to the {p.printerName} with one press. Orders on it {p.rules.auto ? "get sliced and emailed to you to approve" : "wait for you here"}. Nothing starts before {fmt(p.rules.earliestStart)} on weekdays ({fmt(p.rules.weekendStart)} on weekends) or if it would still be running at {fmt(p.rules.mustEndBy)} (unless you tick Print it anyway), and nothing starts by itself unless the camera sees a clear plate.
+            Send a print to the {p.printerName} with one press. Orders on it {p.rules.auto ? "get sliced and emailed to you to approve" : "wait for you here"}. Nothing starts before {fmt(p.rules.earliestStart)} on weekdays ({fmt(p.rules.weekendStart)} on weekends) or if it would still be running at {fmt(p.rules.mustEndBy)} (unless you tick Print it anyway), and nothing starts by itself unless the camera sees a clear plate or you press The plate is clear.
           </p>
         </div>
       </header>
@@ -169,6 +170,7 @@ export function PrintNowPanel(p: {
                 </div>
               </div>
             )}
+            <PlateClear printerId={p.printerId} saved={!!live?.plateClear} />
             <AmsSlots printerId={p.printerId} slots={live?.slots ?? []} loaded={live?.loaded ?? null} palette={p.palette} online={!!live?.online} />
             <PlateTools printerId={p.printerId} cam={cam} plate={p.plate} pending={pending} act={act} />
           </Card>

@@ -155,7 +155,7 @@ export async function finalizeCheckout(checkoutId: string, payment: PaymentFacts
         await tx.checkout.update({ where: { id: checkoutId }, data: { status: "COMPLETED", squarePaymentId: payment.id } });
         for (const line of cart.shopLines ?? []) await takeStock(tx, line, order.id, cart.shop);
         await tx.codeRedemption.updateMany({ where: { checkoutId, status: "RESERVED" }, data: { status: "USED" } });
-        await tx.outboxJob.createMany({ data: admin ? adminOrderJobs(order.id, checkout.customerEmail, admin) : notificationJobs(order.id, !checkout.squareCustomerId) });
+        await tx.outboxJob.createMany({ data: admin ? adminOrderJobs(order.id, checkout.customerEmail, admin) : notificationJobs(order.id, !checkout.squareCustomerId, (await tx.pushDevice.count()) > 0) });
         // Ordered with a friend's invite code: the friend gets their points now.
         await creditInvite(tx, order);
         return order;
@@ -340,7 +340,7 @@ function adminOrderJobs(orderId: string, email: string, opts: AdminOrderOptions)
  * for the send-off animation (see notify/sendoff); the Square customer sync
  * doesn't, since the customer never sees it.
  */
-function notificationJobs(orderId: string, needsSquareCustomer: boolean): Prisma.OutboxJobCreateManyInput[] {
+function notificationJobs(orderId: string, needsSquareCustomer: boolean, phones: boolean): Prisma.OutboxJobCreateManyInput[] {
   const held = sendOffHold();
   const jobs: Prisma.OutboxJobCreateManyInput[] = [
     // Square was slow or unreachable at checkout: save the customer to Square in the background.
@@ -350,6 +350,8 @@ function notificationJobs(orderId: string, needsSquareCustomer: boolean): Prisma
     { kind: "email", template: "owner-new-order", payload: JSON.stringify({ orderId }), dedupeKey: `${orderId}:owner-new-order`, nextAttemptAt: held },
     { kind: "email", template: "customer-receipt", payload: JSON.stringify({ orderId }), dedupeKey: `${orderId}:customer-receipt`, nextAttemptAt: held },
   ];
+  // The admin app's notification, when a device has them on.
+  if (phones) jobs.push({ kind: "push", template: "push-new-order", payload: JSON.stringify({ orderId }), dedupeKey: `${orderId}:push-new-order`, nextAttemptAt: held });
   if (process.env.RECEIPT_PRINTER_HOST) {
     jobs.push({ kind: "print", template: "order-receipt", payload: JSON.stringify({ orderId }), dedupeKey: `${orderId}:order-receipt`, nextAttemptAt: held });
   }

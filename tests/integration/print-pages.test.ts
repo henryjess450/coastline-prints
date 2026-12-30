@@ -36,6 +36,7 @@ const { modelFromLink, pickInstance } = await import("@/lib/pages/links");
 const { overLimit, usage } = await import("@/lib/pages/limits");
 const { startRun, viewRun } = await import("@/lib/pages/runs");
 const progressRoute = await import("@/app/api/for/[slug]/progress/route");
+const { sayPlateClear } = await import("@/lib/bambu/jobs");
 const { prepare, printIt, pageStatus, removeIt } = await import("@/lib/pages/prints");
 const statusRoute = await import("@/app/api/for/[slug]/status/route");
 const modelRoute = await import("@/app/api/for/[slug]/start/route");
@@ -191,6 +192,22 @@ describe("printing", () => {
     vi.setSystemTime(new Date("2026-12-31T04:50:00Z")); // 8:50 pm
     await printIt(page, await make(), 1, PURPLE);
     expect(fake.started).toHaveLength(1);
+  });
+
+  it("shows their name on the printer and tells your phone", async () => {
+    await db.pushDevice.create({ data: { endpoint: "https://push.test/x", p256dh: "k", auth: "a", label: "iPhone" } });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-30T20:00:00Z") });
+    const pushes = async () => (await db.outboxJob.findMany({ where: { kind: "push" }, orderBy: { createdAt: "asc" } })).map((j) => (JSON.parse(j.payload) as { message: { title: string; body: string } }).message);
+    fake.plateClear = false;
+    const id = await make();
+    await printIt(page, id, 1, PURPLE);
+    expect((await pushes()).at(-1)).toMatchObject({ title: `${page.name} sent a print`, body: "dragon. Waiting for a clear plate." });
+    fake.plateClear = true;
+    await sayPlateClear("a1-mini");
+    expect(fake.started).toEqual([expect.objectContaining({ title: expect.stringMatching(/ · dragon$/) })]);
+    expect((await pushes()).some((m) => m.title === `${page.name} is printing` && /^dragon\. Done around /.test(m.body))).toBe(true);
+    await db.outboxJob.deleteMany({ where: { kind: "push" } });
+    await db.pushDevice.deleteMany({});
   });
 
   it("only touches the page's own prints and doesn't show anyone else's", async () => {

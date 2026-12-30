@@ -13,7 +13,7 @@ const DETAIL: Record<ProblemKind, string> = {
   offline: "15 minutes",
 };
 
-/** DEV ONLY: each new Print now / order page piece with sample data (?tab=spools|schedule|ams|weekend|live|filament|alerts). 404 in production. */
+/** DEV ONLY: each new Print now / order page piece with sample data (?tab=spools|schedule|ams|weekend|live|filament|alerts|plate). 404 in production. */
 export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const emails = await Promise.all(

@@ -245,7 +245,10 @@ export async function startOnPrinter(printerId: string, opts: { name: string; pl
       task_id: "0",
       subtask_id: "0",
       bed_type: "auto",
-      bed_leveling: true,
+      // No calibrating before each print: it uses the bed map the printer saved last time (both
+      // spellings, since firmwares differ). Run Calibration on the printer after moving it or changing the nozzle.
+      bed_leveling: false,
+      bed_levelling: false,
       flow_cali: false,
       vibration_cali: false,
       layer_inspect: false,

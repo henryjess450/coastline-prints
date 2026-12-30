@@ -232,7 +232,7 @@ model OrderStatusEvent {
 /// Durable outbox for emails and Discord posts, retried with backoff.
 model OutboxJob {
   id            String    @id @default(cuid())
-  kind          String // "email" | "discord"
+  kind          String // "email", "print", "square", "discord" or "push"
   template      String
   payload       String // JSON
   status        String    @default("PENDING") // PENDING | SENT | FAILED
@@ -856,4 +856,16 @@ model PrintPage {
   maxPerMonth Int?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+/// A phone or computer that gets the admin app's notifications.
+model PushDevice {
+  id        String   @id @default(cuid())
+  /// Where its browser takes notifications (Apple, Google or Mozilla), and the keys that encrypt them.
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  /// "iPhone", "Mac": for the list in Settings.
+  label     String
+  createdAt DateTime @default(now())
 }
