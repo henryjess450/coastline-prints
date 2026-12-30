@@ -5,7 +5,8 @@
 # The PC has too little memory to build the site (it has taken every site on it down), so this
 # Mac builds it, tries it, and sends over the result. The PC only swaps it in, and switches back
 # by itself if the new version doesn't answer.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "\nStopped: line %s of deploy.sh failed (%s).\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")/../.."
 PC=coastline-pc
 SITE=https://coastlineprints.ca/
@@ -88,7 +89,7 @@ if [ "$LOCK" != "$SENT" ]; then
     docker run --rm --platform linux/amd64 coastline-ship-modules tar -cz ./node_modules > "$WORK/send/modules.tar.gz"
   fi
   # Forget which packages were there first, so a cut-off copy is never mistaken for a good one.
-  ssh -T "$PC" 'Remove-Item C:\coastline-ship\modules.txt -ErrorAction SilentlyContinue'
+  ssh -T "$PC" 'if (Test-Path C:\coastline-ship\modules.txt) { Remove-Item C:\coastline-ship\modules.txt }; exit 0'
   scp -q "$WORK/send/modules.tar.gz" "$PC:C:/coastline-ship/"
 fi
 scp -q "$WORK/send/app.tar.gz" "$PC:C:/coastline-ship/"
