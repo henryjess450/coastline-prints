@@ -15,7 +15,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "spools", label: "1 · Spool pick saves" },
   { id: "schedule", label: "2 · Schedule a print" },
   { id: "ams", label: "3 · AMS colours" },
-  { id: "weekend", label: "4 · 7 am / 8 am weekends" },
+  { id: "weekend", label: "4 · 7:30 am / 9 am weekends" },
   { id: "live", label: "5 · Live status for customers" },
   { id: "filament", label: "6 · Filament used" },
   { id: "alerts", label: "7 · Problem emails" },
@@ -66,7 +66,7 @@ export function PrintingPreview({ tab, emails, weekend }: { tab: Tab; emails: { 
       <div className="mt-6 space-y-4">
         {tab === "spools" && (
           <Card className="space-y-3 p-5">
-            <Header title="LL-2611-4V5M Village (Silver)" meta="Order · about 2 h 36 min · 82 g · starts Mon 7:00 a.m." status="Waiting to start" />
+            <Header title="LL-2611-4V5M Village (Silver)" meta="Order · about 2 h 36 min · 82 g · starts Mon 7:30 a.m." status="Waiting to start" />
             <JobStarter filaments={[]} want={want} slots={slots} saved={[0]} onPick={fake} cameraSrc={null} anyTimeUntil="9:15 pm" goLabel="Start now" onGo={fake} />
           </Card>
         )}
@@ -105,7 +105,7 @@ export function PrintingPreview({ tab, emails, weekend }: { tab: Tab; emails: { 
         {tab === "weekend" && (
           <Card className="p-5">
             <h2 className="font-display text-lg font-bold">Morning start</h2>
-            <p className="text-sm text-muted">Nothing starts before 7:00 am on weekdays (8:00 am on weekends) or if it would still be running at 9:15 pm.</p>
+            <p className="text-sm text-muted">Nothing starts before 7:30 am on weekdays (9:00 am on weekends) or if it would still be running at 9:15 pm.</p>
             <ul className="mt-3 divide-y divide-line text-sm">
               {weekend.map((w) => (
                 <li key={w.when} className="flex justify-between gap-3 py-2">

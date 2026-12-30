@@ -84,8 +84,8 @@ export const receiptQuietHours = {
 export const onDemand = {
   printerId: "a1-mini",
   mustEndBy: "21:15",
-  earliestStart: "07:00",
-  weekendStart: "08:00",
+  earliestStart: "07:30",
+  weekendStart: "09:00",
   bufferMin: 10,
   autoPrepare: true,
 };

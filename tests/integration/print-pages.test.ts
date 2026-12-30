@@ -188,7 +188,7 @@ describe("printing", () => {
     const id = await make();
     await printIt(page, id, 1, PURPLE);
     expect(fake.started).toEqual([]);
-    expect((await job(id)).startAfter?.toISOString()).toBe("2026-12-30T15:00:00.000Z"); // 7 am
+    expect((await job(id)).startAfter?.toISOString()).toBe("2026-12-30T15:30:00.000Z"); // 7:30 am
     vi.setSystemTime(new Date("2026-12-31T04:50:00Z")); // 8:50 pm
     await printIt(page, await make(), 1, PURPLE);
     expect(fake.started).toHaveLength(1);

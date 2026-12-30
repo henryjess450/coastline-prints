@@ -14,7 +14,8 @@ something.
   and one more button, **Print it**, so nothing prints just because an email
   app opened a link. There's also **Don't print**.
 - **Ends before 9:15 pm:** an order print never runs past 9:15 pm and never
-  starts before 7 am. If it can't finish tonight, it waits for 7 am tomorrow.
+  starts before 7:30 am on weekdays or 9 am on weekends. If it can't finish
+  tonight, it waits for the next morning.
   If it's longer than a whole day's window, it won't run on its own.
   Change the times in `config/printers.ts` (`onDemand`). To run any
   print later than that, tick **Print it anyway** in Print now. It's remembered

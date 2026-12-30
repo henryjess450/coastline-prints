@@ -38,6 +38,17 @@ describe("the 9:15 pm print window", () => {
     expect(!r.ok && r.reason).toBe("too-early");
   });
 
+  it("uses the shop's own times: 7:30 on weekdays, 9:00 on weekends", () => {
+    const start = (date: string) => {
+      const r = checkWindow(3600, at(date, "06:00"));
+      return !r.ok && r.reason === "too-early" ? r.startAt.toISOString() : null;
+    };
+    expect(start("2026-12-04")).toBe(at("2026-12-04", "07:30").toISOString()); // Friday
+    expect(start("2026-12-05")).toBe(at("2026-12-05", "09:00").toISOString()); // Saturday
+    expect(start("2026-12-06")).toBe(at("2026-12-06", "09:00").toISOString()); // Sunday
+    expect(start("2026-12-07")).toBe(at("2026-12-07", "07:30").toISOString()); // Monday
+  });
+
   it("starts at 8 am on weekends: Friday evening's held print waits for Saturday 8:00", () => {
     const weekend = { ...rules, weekendStart: "08:00" };
     const r = checkWindow(2 * 3600, at("2026-12-04", "19:30"), weekend);
