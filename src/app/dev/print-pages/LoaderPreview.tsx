@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { BenchyScene, PrintLoader } from "@/components/pages/PrintLoader";
+import { WatchCard } from "@/components/pages/PrintWatch";
+import w from "@/components/pages/print-watch.module.css";
 import type { RunView, Stage } from "@/lib/pages/runs";
 
 const COLOURS = ["#7B3FB8", "#7CC4F0", "#F2771A", "#2E9E4B", "#FFFFFF", "#111111"];
@@ -13,6 +15,40 @@ function at(t: number): RunView {
   if (t < 11.5) return { stage: "slice", percent: 40 + ((t - 6.5) / 5) * 30, message: null };
   if (t < 17.5) return { stage: "send", percent: 70 + ((t - 11.5) / 6) * 30, message: null };
   return { stage: "done", percent: 100, message: "It's printing!" };
+}
+
+/** A drawn stand-in for the camera: a new "photo" every 2.5 seconds, like the real one. */
+function standIn(n: number, color: string) {
+  const h = 20 + (n % 40) * 4;
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><rect width="640" height="360" fill="#3a3640"/><path d="M120 300 L200 210 H440 L520 300 Z" fill="#6f6a78"/><rect x="${280 - h / 8}" y="${262 - h}" width="${80 + h / 4}" height="${h}" rx="6" fill="${color}"/><rect x="${210 + ((n * 67) % 200)}" y="${226 - h}" width="46" height="34" rx="5" fill="#d9d5e0"/><rect y="${212 - h}" width="640" height="14" fill="#8d8499"/><text x="620" y="34" text-anchor="end" font-family="sans-serif" font-size="18" fill="#fff">made-up photo ${n + 1}</text></svg>`)}`;
+}
+
+function CameraPreview({ color, onClose }: { color: string; onClose?: () => void }) {
+  const [n, setN] = useState(0);
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    const t = setInterval(() => setN((x) => x + 1), 2500);
+    return () => clearInterval(t);
+  }, []);
+  const percent = Math.min(99, 1 + n);
+  return (
+    <WatchCard photo={standIn(n, color)} view={{ title: "Articulated Dragon", status: "PRINTING", text: "Printing", color, percent, remainingMin: Math.max(1, 134 - n), eta: "8:45 pm", camera: true }}>
+      {onClose && (
+        <div className={w.row}>
+          {sent ? (
+            <p role="status">Sent to l•••@example.com</p>
+          ) : (
+            <button type="button" className={w.go} onClick={() => setSent(true)}>
+              Email me with a status page
+            </button>
+          )}
+          <button type="button" className={w.quiet} onClick={onClose}>
+            Back to my prints
+          </button>
+        </div>
+      )}
+    </WatchCard>
+  );
 }
 
 export function LoaderPreview() {
@@ -43,7 +79,7 @@ export function LoaderPreview() {
           </figure>
         ))}
       </div>
-      {t !== null && <PrintLoader run={at(t)} color={color} title="Articulated Dragon" onClose={() => setT(null)} />}
+      {t !== null && <PrintLoader run={at(t)} color={color} title="Articulated Dragon" onClose={() => setT(null)} after={<CameraPreview color={color} onClose={() => setT(null)} />} />}
     </div>
   );
 }

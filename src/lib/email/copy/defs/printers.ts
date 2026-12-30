@@ -85,4 +85,19 @@ export const printProblemEmail = defineEmail({
   },
 });
 
-export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail];
+export const printWatchEmail = defineEmail({
+  key: "print-watch",
+  name: "Print status page",
+  group: "Printers",
+  to: "Whoever the print page is for",
+  when: "When they press \"Email me with a status page\" on their print page. Goes to the address in Admin > Print pages, once per print.",
+  vars: { name: "Who the page is for", title: "The print" },
+  fields: {
+    subject: { label: "Subject", default: "Watch {title} print" },
+    heading: { label: "Heading", default: "Hi {name}, here's your print" },
+    body: { label: "Body", default: "See {title} on the print bed, how far along it is and when it should be done. The link is just for this print.", long: true },
+    button: { label: "Button", default: "Watch it print" },
+  },
+});
+
+export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail];

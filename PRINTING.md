@@ -113,7 +113,7 @@ or ones you want to redo). Prints it already has are left alone.
 
 A print page is a private page (nothing links to it) where someone sees what's in the AMS
 and starts a print. Make them in Admin > Print pages; each lives at `/for/<link>`.
-`/luca` goes to `/for/luca`.
+`/luca` goes to Luca's, whatever its link is.
 
 - **Password:** until it's set, nobody can get in. A new one logs them out everywhere.
 - **Limits:** prints per month (starts over on the 1st, shop time) and prints in total. Empty
@@ -130,7 +130,16 @@ material and sent. Links that work: MakerWorld, GitHub, Dropbox, and any link st
 Printables, Thingiverse, Thangs, Cults3D and MyMiniFactory only let people download, so they add
 the file themselves.
 
+Everything is fitted to the A1 Mini: only the model's shape is used and it's sliced with the A1 Mini
+presets. Bigger than 175 mm in any direction is refused (it says the largest size that fits), and any
+file sliced for another printer, or hanging off the plate, is refused too, including in Print now.
+
+While it prints they see the camera, how far it is and when it's done. "Email me with a status page"
+sends a link to that same view, for that one print, to the address set on the page (no address, no
+button). The camera shows only while their print is on the bed. The site looks for a new photo every
+half second; the A1 Mini's camera takes one about every 2.5 seconds.
+
 Their prints wait in the same line as everything else: orders go first, the plate has to be
-clear, and they end by the cutoff. One colour per print. Projects with several plates ask which one.
+clear, and they have to be done by the 9:15 pm cutoff (a longer one waits for morning). One colour per print. Projects with several plates ask which one.
 
 `/dev/print-pages` (dev only) plays the loading screen with made-up progress.

@@ -4,11 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import type { PageStatus } from "@/lib/pages/prints";
 import type { RunView } from "@/lib/pages/runs";
 import { PrintLoader } from "./PrintLoader";
+import { PrintWatch } from "./PrintWatch";
 import s from "./print-page.module.css";
+import w from "./print-watch.module.css";
 
 type Slot = PageStatus["slots"][number];
 type Job = PageStatus["jobs"][number];
-type Reply = { error?: string; jobId?: string; choose?: "file" | "plate"; options?: (string | number)[] };
+type Reply = { error?: string; jobId?: string; choose?: "file" | "plate"; options?: (string | number)[]; sentTo?: string };
 
 /** Where this page's API is: "/api/for/<slug>". */
 const Api = createContext("");
@@ -155,6 +157,19 @@ function Printer({ name }: { name: string }) {
     return () => clearInterval(t);
   }, [api, runId, over]);
 
+  const close = () => {
+    setLoading(null);
+    void load();
+  };
+  // Its status link comes with the list of prints.
+  const runJob = st?.jobs.find((j) => j.id === run.job);
+  const ended = run.stage === "done";
+  useEffect(() => {
+    if (!ended) return;
+    const t = setTimeout(load, 0);
+    return () => clearTimeout(t);
+  }, [ended, load]);
+
   const picked = st?.slots.find((x) => x.index === slot && x.usable) ?? null;
   const line = lost
     ? "Lost the connection, trying again…"
@@ -170,10 +185,14 @@ function Printer({ name }: { name: string }) {
           color={loading.color}
           title={loading.title}
           uploading={loading.uploading}
-          onClose={() => {
-            setLoading(null);
-            void load();
-          }}
+          onClose={close}
+          after={
+            runJob?.watch && (
+              <PrintWatch token={runJob.watch}>
+                <EmailMe job={runJob.id} can={!!st?.canEmail} onClose={close} />
+              </PrintWatch>
+            )
+          }
         />
       )}
       <div className={s.top}>
@@ -214,6 +233,39 @@ function Printer({ name }: { name: string }) {
       )}
 
       {st && <Used u={st.usage} />}
+    </div>
+  );
+}
+
+/** The buttons under the camera. The email only ever goes to the address set in the admin. */
+function EmailMe({ job, can, onClose }: { job: string; can: boolean; onClose: () => void }) {
+  const api = useContext(Api);
+  const [state, setState] = useState<{ busy?: boolean; sentTo?: string; error?: string }>({});
+  return (
+    <div className={w.row}>
+      {can && !state.sentTo && (
+        <button
+          type="button"
+          className={w.go}
+          disabled={state.busy}
+          onClick={async () => {
+            setState({ busy: true });
+            const r = await post(`${api}/email`, { id: job });
+            setState(r.error ? { error: r.error } : { sentTo: r.sentTo });
+          }}
+        >
+          {state.busy ? "Sending…" : "Email me with a status page"}
+        </button>
+      )}
+      {state.sentTo && <p role="status">Sent to {state.sentTo}</p>}
+      <button type="button" className={w.quiet} onClick={onClose}>
+        Back to my prints
+      </button>
+      {state.error && (
+        <p role="alert" className={w.err}>
+          {state.error}
+        </p>
+      )}
     </div>
   );
 }
@@ -421,6 +473,13 @@ function JobCard({ job, slot, begin, onChange }: { job: Job; slot: Slot | null; 
       {job.percent !== null && (
         <div className={s.bar} role="progressbar" aria-label="Printed" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100}>
           <i style={{ width: `${job.percent}%` }} />
+        </div>
+      )}
+      {job.status === "PRINTING" && job.watch && (
+        <div className={s.row}>
+          <a className={s.go} href={`/watch/${job.watch}`}>
+            Watch it live
+          </a>
         </div>
       )}
       {["READY", "WAITING"].includes(job.status) && (

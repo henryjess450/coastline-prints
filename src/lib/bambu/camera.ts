@@ -17,20 +17,23 @@ import { bambuSettings } from "./printer";
  * If enough of the grid has changed, something is on the plate.
  */
 
+/** The 80-byte hello the camera wants. */
+export function cameraLogin(code: string) {
+  const auth = Buffer.alloc(80);
+  auth.writeUInt32LE(0x40, 0);
+  auth.writeUInt32LE(0x3000, 4);
+  auth.write("bblp", 16, "ascii");
+  auth.write(code, 48, "ascii");
+  return auth;
+}
+
 /** Grabs one JPEG from the printer's camera. */
 export function snapshot(printerId: string, timeoutMs = 8000): Promise<Buffer> {
   const s = bambuSettings(printerId);
   if (!s) return Promise.reject(new Error("This printer isn't connected yet."));
   return new Promise((resolve, reject) => {
     let buf = Buffer.alloc(0);
-    const sock = tls.connect({ host: s.host, port: 6000, rejectUnauthorized: false }, () => {
-      const auth = Buffer.alloc(80);
-      auth.writeUInt32LE(0x40, 0);
-      auth.writeUInt32LE(0x3000, 4);
-      auth.write("bblp", 16, "ascii");
-      auth.write(s.code, 48, "ascii");
-      sock.write(auth);
-    });
+    const sock = tls.connect({ host: s.host, port: 6000, rejectUnauthorized: false }, () => sock.write(cameraLogin(s.code)));
     const done = (err: Error | null, frame?: Buffer) => {
       clearTimeout(timer);
       sock.destroy();

@@ -10,7 +10,7 @@ import { testMakerworldToken } from "@/lib/pages/links";
 
 const PATH = "/admin/print-pages";
 type Result = { ok: boolean; error?: string };
-export type PageInput = { name: string; slug: string; password: string; maxPrints: string; maxPerMonth: string; active: boolean };
+export type PageInput = { name: string; slug: string; password: string; email: string; maxPrints: string; maxPerMonth: string; active: boolean };
 
 /** "" is no limit. */
 function limit(v: string) {
@@ -30,9 +30,11 @@ export async function savePageAction(id: string | null, input: PageInput): Promi
     if (!slug) throw new Error("Pick a link with letters or numbers in it.");
     const password = String(input.password).slice(0, 200);
     if (password ? password.length < 8 : !id) throw new Error("Use at least 8 characters for the password.");
+    const email = String(input.email).trim().slice(0, 200);
+    if (email && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new Error("That email address doesn't look right.");
     const taken = await db.printPage.findUnique({ where: { slug } });
     if (taken && taken.id !== id) throw new Error(`/for/${slug} is already someone's. Pick another link.`);
-    const data = { name, slug, maxPrints: limit(String(input.maxPrints)), maxPerMonth: limit(String(input.maxPerMonth)), active: !!input.active };
+    const data = { name, slug, email: email || null, maxPrints: limit(String(input.maxPrints)), maxPerMonth: limit(String(input.maxPerMonth)), active: !!input.active };
     const page = id ? await db.printPage.update({ where: { id }, data }) : await db.printPage.create({ data });
     if (password) await setPagePassword(page.id, password);
   } catch (e) {

@@ -66,6 +66,13 @@ describe("reading sliced files", () => {
     expect(() => readSliced(file)).toThrow(NotSlicedError);
     expect(() => readSliced(new Uint8Array([1, 2, 3]))).toThrow(NotSlicedError);
   });
+
+  it("only takes files made for the A1 Mini, all on its plate", () => {
+    const made = (gcode: string, outside = "false") => zipSync({ "Metadata/slice_info.config": strToU8(`<config><plate><metadata key="index" value="1"/><metadata key="outside" value="${outside}"/></plate></config>`), "Metadata/plate_1.gcode": strToU8(gcode) });
+    expect(readSliced(made("; printer_model = Bambu Lab A1 mini\nG28")).plates).toHaveLength(1);
+    for (const other of ["Bambu Lab A1", "Bambu Lab X1 Carbon", "Elegoo Centauri Carbon"]) expect(() => readSliced(made(`G28\n; printer_model = ${other}\n`)), other).toThrow(/Slice it again for the A1 Mini/);
+    expect(() => readSliced(made("; printer_model = Bambu Lab A1 mini\n", "true"))).toThrow(/outside/);
+  });
 });
 
 describe("out of service", () => {

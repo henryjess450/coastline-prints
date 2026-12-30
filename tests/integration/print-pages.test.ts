@@ -13,6 +13,8 @@ vi.mock("@/lib/bambu/printer", () => ({
   startOnPrinter: async (_id: string, opts: unknown) => void fake.started.push(opts),
 }));
 vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear ? { clear: true, changed: 0 } : { clear: false, changed: 0.2, reason: "Something is on it." }) }));
+const photo = { id: 7, jpg: Buffer.from([0xff, 0xd8, 1]) };
+vi.mock("@/lib/bambu/live-camera", () => ({ livePhoto: () => photo }));
 vi.mock("@/lib/bambu/slice", async (orig) => ({
   ...(await orig<typeof import("@/lib/bambu/slice")>()),
   slicerReady: () => true,
@@ -39,6 +41,12 @@ const statusRoute = await import("@/app/api/for/[slug]/status/route");
 const modelRoute = await import("@/app/api/for/[slug]/start/route");
 const printRoute = await import("@/app/api/for/[slug]/print/route");
 const cancelRoute = await import("@/app/api/for/[slug]/cancel/route");
+
+const emailRoute = await import("@/app/api/for/[slug]/email/route");
+const watchRoute = await import("@/app/api/watch/[token]/route");
+const photoRoute = await import("@/app/api/watch/[token]/photo/route");
+const { emailWatch } = await import("@/lib/pages/watch");
+const { buildWatchEmail } = await import("@/lib/pages/watch-email");
 
 const cube = (mm: number) => {
   const p = [[0, 0, 0], [mm, 0, 0], [0, mm, 0], [0, 0, mm]];
@@ -99,7 +107,7 @@ describe("getting in", () => {
     const ctx = { params: Promise.resolve({ slug: "sam" }) };
     const get = () => new Request("https://x.test/");
     const send = () => new Request("https://x.test/", { method: "POST", body: "{}" });
-    for (const r of [statusRoute.GET(get(), ctx), progressRoute.GET(get(), ctx), modelRoute.POST(send(), ctx), printRoute.POST(send(), ctx), cancelRoute.POST(send(), ctx)]) expect((await r).status).toBe(401);
+    for (const r of [statusRoute.GET(get(), ctx), progressRoute.GET(get(), ctx), modelRoute.POST(send(), ctx), printRoute.POST(send(), ctx), cancelRoute.POST(send(), ctx), emailRoute.POST(send(), ctx)]) expect((await r).status).toBe(401);
   });
 });
 
@@ -174,6 +182,17 @@ describe("printing", () => {
     expect(fake.started).toHaveLength(1);
   });
 
+  it("is done by the 9:15 pm curfew, or waits for morning", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-30T05:00:00Z") }); // 9:00 pm; 20 min with the buffer
+    const id = await make();
+    await printIt(page, id, 1, PURPLE);
+    expect(fake.started).toEqual([]);
+    expect((await job(id)).startAfter?.toISOString()).toBe("2026-12-30T15:00:00.000Z"); // 7 am
+    vi.setSystemTime(new Date("2026-12-31T04:50:00Z")); // 8:50 pm
+    await printIt(page, await make(), 1, PURPLE);
+    expect(fake.started).toHaveLength(1);
+  });
+
   it("only touches the page's own prints and doesn't show anyone else's", async () => {
     const other = await db.printPage.create({ data: { slug: "alex", name: "Alex" } });
     const theirs = await db.machineJob.create({ data: { printerId: "a1-mini", title: "Alex: secret", source: "page", pageId: other.id, status: "WAITING", amsMapping: "[0]" } });
@@ -229,5 +248,52 @@ describe("limits", () => {
     const u = await usage(page, now);
     expect(u).toMatchObject({ grams: 42, gramsThisMonth: 30, total: 2, thisMonth: 1, month: "December" });
     expect(u.months[0].rows).toEqual([expect.objectContaining({ color: PURPLE, grams: 30 })]);
+  });
+});
+
+describe("the status page", () => {
+  const job = (status: string, over = {}) => db.machineJob.create({ data: { printerId: "a1-mini", title: "Sam: dragon", source: "page", pageId: page.id, status, amsMapping: "[1]", ...over } });
+  const see = async (token: string) => watchRoute.GET(new Request("https://x.test/"), { params: Promise.resolve({ token }) });
+  const look = async (token: string, after = "") => (await photoRoute.GET(new Request(`https://x.test/?after=${after}`), { params: Promise.resolve({ token }) })).status;
+
+  it("shows progress, when it's done and the camera, without a login", async () => {
+    fake.idle = false;
+    const token = auth.watchToken((await job("PRINTING")).id);
+    expect(await (await see(token)).json()).toMatchObject({ title: "dragon", percent: 40, remainingMin: 30, camera: true, eta: expect.stringMatching(/[ap]m$/) });
+    expect(await look(token)).toBe(200);
+    expect(await look(token, "7")).toBe(204); // seen that one
+  });
+
+  it("keeps the camera shut unless this print is on the bed", async () => {
+    for (const status of ["WAITING", "DONE", "FAILED"]) {
+      const token = auth.watchToken((await job(status, status === "WAITING" ? {} : { finishedAt: new Date() })).id);
+      expect((await (await see(token)).json()).camera, status).toBe(false);
+      expect(await look(token), status).toBe(404);
+    }
+  });
+
+  it("a made-up, old or switched-off link, or someone's order, shows nothing", async () => {
+    const mine = await job("PRINTING"), other = await job("PRINTING");
+    const order = await db.machineJob.create({ data: { printerId: "a1-mini", title: "CP-1", source: "order", status: "PRINTING" } });
+    const old = await job("DONE", { finishedAt: new Date(Date.now() - 4 * 86_400_000) });
+    const bad = [mine.id, `${mine.id}.nope`, `${other.id}.${auth.watchToken(mine.id).split(".")[1]}`, auth.watchToken(order.id), auth.watchToken(old.id)];
+    for (const t of bad) expect([(await see(t)).status, await look(t)], t).toEqual([404, 404]);
+    await db.printPage.update({ where: { id: page.id }, data: { active: false } });
+    expect(await look(auth.watchToken(mine.id))).toBe(404);
+  });
+
+  it("emails the link once, only to the address you set", async () => {
+    await db.outboxJob.deleteMany({ where: { template: "print-watch" } });
+    const j = await job("PRINTING");
+    await expect(emailWatch(page, j.id)).rejects.toThrow(/no email/);
+    page = await db.printPage.update({ where: { id: page.id }, data: { email: "sam@example.com" } });
+    expect(await emailWatch(page, j.id)).toBe("s•••@example.com");
+    await emailWatch(page, j.id);
+    expect(await db.outboxJob.count({ where: { template: "print-watch" } })).toBe(1);
+    const mail = (await buildWatchEmail(j.id))!;
+    expect(mail.to).toBe("sam@example.com");
+    expect(mail.html).toContain(`/watch/${auth.watchToken(j.id)}`);
+    const theirs = await db.machineJob.create({ data: { printerId: "a1-mini", title: "x", source: "page", pageId: "other", status: "PRINTING" } });
+    await expect(emailWatch(page, theirs.id)).rejects.toThrow();
   });
 });

@@ -54,6 +54,17 @@ export async function requestPage(req: Request, slug: string) {
   return validPageSession(page, c?.slice(name.length)) ? page : null;
 }
 
+// ── One print's status page ──────────────────────────────────────────────
+
+const jobSign = (jobId: string) => createHmac("sha256", createHash("sha256").update(`print-watch:${process.env.AUTH_SECRET ?? ""}`).digest()).update(jobId).digest("base64url").slice(0, 22);
+
+/** The key in a status page link: the print, signed, so it can't be guessed or changed to another one. */
+export const watchToken = (jobId: string) => `${jobId}.${jobSign(jobId)}`;
+export function watchedJobId(token: string) {
+  const [id, sig] = token.split(".");
+  return id && sig && same(sig, jobSign(id)) ? id : null;
+}
+
 // ── MakerWorld ───────────────────────────────────────────────────────────
 
 const MW = "makerworld-login";

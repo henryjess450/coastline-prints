@@ -8,7 +8,7 @@ import type { usage } from "@/lib/pages/limits";
 import { cn } from "@/lib/cn";
 import { FilamentUsed } from "./FilamentUsed";
 
-export type PageRow = { id: string; slug: string; name: string; active: boolean; hasPassword: boolean; url: string; used: Awaited<ReturnType<typeof usage>> };
+export type PageRow = { id: string; slug: string; name: string; email: string | null; active: boolean; hasPassword: boolean; url: string; used: Awaited<ReturnType<typeof usage>> };
 
 const input = "h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm outline-none focus:border-accent-line focus:shadow-[0_0_0_4px_var(--accent-soft)]";
 const quiet = "min-h-8 text-sm text-muted underline-offset-4 hover:text-fg hover:underline";
@@ -20,7 +20,7 @@ export function PrintPagesPanel({ pages, makerworld }: { pages: PageRow[]; maker
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-bold">Print pages</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted">Give someone their own page to see the AMS colours and print on the A1 Mini, up to the limits you set. Their prints wait for a clear plate and end by the cutoff, and orders go first.</p>
+          <p className="mt-1 max-w-2xl text-sm text-muted">Give someone their own page to see the AMS colours and print on the A1 Mini, up to the limits you set. Their prints wait for a clear plate and are done by 9:15 pm, and orders go first.</p>
         </div>
         {!adding && <Button onClick={() => setAdding(true)}>New print page</Button>}
       </header>
@@ -131,10 +131,10 @@ function Meter({ label, used, max }: { label: string; used: number; max: number 
 
 function PageForm({ page, onDone }: { page?: PageRow; onDone: () => void }) {
   const router = useRouter();
-  const [f, setF] = useState<PageInput>({ name: page?.name ?? "", slug: page?.slug ?? "", password: "", maxPrints: page?.used.maxPrints?.toString() ?? "", maxPerMonth: page?.used.maxPerMonth?.toString() ?? "", active: page?.active ?? true });
+  const [f, setF] = useState<PageInput>({ name: page?.name ?? "", slug: page?.slug ?? "", password: "", email: page?.email ?? "", maxPrints: page?.used.maxPrints?.toString() ?? "", maxPerMonth: page?.used.maxPerMonth?.toString() ?? "", active: page?.active ?? true });
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
-  const field = (k: "name" | "slug" | "password" | "maxPrints" | "maxPerMonth", label: string, hint: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+  const field = (k: "name" | "slug" | "password" | "email" | "maxPrints" | "maxPerMonth", label: string, hint: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="block">
       <span className="text-sm font-medium">{label}</span>
       <input className={cn(input, "mt-1")} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} />
@@ -161,6 +161,7 @@ function PageForm({ page, onDone }: { page?: PageRow; onDone: () => void }) {
         {field("maxPerMonth", "Prints per month", "Starts over on the 1st.", number)}
         {field("maxPrints", "Prints in total", "The most they can ever print. Failed prints don't count.", number)}
         {field("password", page?.hasPassword ? "New password" : "Password", page?.hasPassword ? "Leave empty to keep it. A new one logs them out." : "At least 8 characters.", { type: "password", autoComplete: "new-password", required: !page })}
+        {field("email", "Their email", "Gets the live status page when they ask for it. Empty hides that button.", { type: "email", autoComplete: "off", maxLength: 200 })}
         <label className="flex items-center gap-3 self-center text-sm">
           <input type="checkbox" className="size-5 accent-[var(--accent)]" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} />
           Page is on

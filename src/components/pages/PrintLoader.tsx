@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Benchy, type BenchyColors } from "@/components/brand/Benchy";
 import type { RunView, Stage } from "@/lib/pages/runs";
 import s from "./print-loader.module.css";
@@ -51,11 +51,24 @@ function useShown(target: number) {
   return shown;
 }
 
-export function PrintLoader({ run, color, title, uploading, onClose }: { run: RunView; color: string | null; title?: string; uploading?: boolean; onClose?: () => void }) {
+export function PrintLoader({ run, color, title, uploading, onClose, after }: { run: RunView; color: string | null; title?: string; uploading?: boolean; onClose?: () => void; after?: ReactNode }) {
   const failed = run.stage === "error";
   const shown = useShown(failed ? 0 : run.percent);
   const seen: Stage = failed ? "error" : shown < 10 ? "find" : shown < 40 ? "download" : shown < 70 ? "slice" : shown < 99.9 || run.stage !== "done" ? "send" : "done";
   const over = seen === "done" || failed;
+  // Let the Benchy land on the plate, then swap to the real thing.
+  const [landed, setLanded] = useState(false);
+  useEffect(() => {
+    if (seen !== "done") return;
+    const t = setTimeout(() => setLanded(true), 2600);
+    return () => clearTimeout(t);
+  }, [seen]);
+  if (landed && after)
+    return (
+      <div className={s.box} role="dialog" aria-modal="true" aria-label="Your print">
+        {after}
+      </div>
+    );
   return (
     <div className={s.box} role="dialog" aria-modal="true" aria-label="Getting your print ready">
       <BenchyScene stage={seen} percent={shown} color={color ?? "#b57bff"} />

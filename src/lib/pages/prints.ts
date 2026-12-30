@@ -13,6 +13,7 @@ import { isZip, parse3mf } from "@/lib/model/threemf";
 import { parseStl } from "@/lib/stl/parse";
 import { isOutOfService } from "@/lib/printers/service";
 import { usableVolume } from "@/lib/printers/fit";
+import { watchToken } from "./auth";
 import { overLimit, usage, withTurn } from "./limits";
 import type { ModelFile } from "./links";
 import type { Report } from "./runs";
@@ -202,7 +203,7 @@ export async function sendIt(page: PrintPage, jobId: string, slot: number, color
     const job = await mine(page, jobId);
     if (job?.status === "FAILED") return report("error", 0, "It couldn't start on the printer. Try again in a minute.");
     const view = (await pageStatus(page)).jobs.find((j) => j.id === jobId);
-    report("done", 1, job?.status === "PRINTING" ? "It's printing!" : (view?.text ?? "It's in line."));
+    report("done", 1, job?.status === "PRINTING" ? "It's printing!" : (view?.text ?? "It's in line."), jobId);
   } catch (err) {
     if (!(err instanceof PageError)) logError("page:send", err);
     report("error", 0, err instanceof PageError ? err.message : "It couldn't get to the printer. Try again.");
@@ -233,6 +234,7 @@ export async function pageStatus(page: PrintPage) {
   const { months, ...counts } = used;
   return {
     usage: { ...counts, over, spools: months[0]?.rows ?? [] },
+    canEmail: !!page.email,
     printer: !live.online ? ("offline" as const) : out ? ("out" as const) : busy ? ("busy" as const) : ("free" as const),
     // Not whose print it is or what: that could be a customer's.
     remainingMin: busy ? live.remainingMin : null,
@@ -255,6 +257,7 @@ export async function pageStatus(page: PrintPage) {
       const slot = j.amsMapping ? (JSON.parse(j.amsMapping) as number[])[0] : null;
       return {
         id: j.id,
+        watch: ["WAITING", "STARTING", "PRINTING"].includes(j.status) ? watchToken(j.id) : null,
         title: j.title.startsWith(`${page.name}: `) ? j.title.slice(page.name.length + 2) : j.title,
         status: j.status,
         text: text[j.status] ?? j.status,

@@ -184,6 +184,13 @@ async function deliver(kind: string, template: string, payload: Payload, jobId: 
     if (email) await (mailer ?? getMailer()).send(email, jobId);
     return;
   }
+  if (kind === "email" && template === "print-watch") {
+    // A print page's "Email me with a status page".
+    const { buildWatchEmail } = await import("@/lib/pages/watch-email");
+    const email = await buildWatchEmail(payload.jobId ?? "");
+    if (email) await (mailer ?? getMailer()).send(email, jobId);
+    return;
+  }
   if (kind === "email" && template === "review-request") {
     // Skipped (not failed) if the order was moved back, they opted out, or the review link was removed.
     const { buildReviewEmail } = await import("@/lib/reviews");

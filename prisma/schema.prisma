@@ -847,6 +847,8 @@ model PrintPage {
   salt        String?
   hash        String?
   active      Boolean  @default(true)
+  /// Where "Email me with a status page" goes. No address, no button.
+  email       String?
   /// Most prints ever, and per calendar month (shop time). null = no limit.
   maxPrints   Int?
   maxPerMonth Int?

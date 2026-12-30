@@ -12,6 +12,6 @@ export const dynamic = "force-dynamic";
 export default async function PrintPagesPage() {
   await requireAdmin();
   const [pages, login] = await Promise.all([db.printPage.findMany({ orderBy: { createdAt: "asc" } }), makerworldLogin()]);
-  const rows = await Promise.all(pages.map(async (p) => ({ id: p.id, slug: p.slug, name: p.name, active: p.active, hasPassword: !!p.hash, url: `${appUrl()}/for/${p.slug}`, used: await usage(p) })));
+  const rows = await Promise.all(pages.map(async (p) => ({ id: p.id, slug: p.slug, name: p.name, email: p.email, active: p.active, hasPassword: !!p.hash, url: `${appUrl()}/for/${p.slug}`, used: await usage(p) })));
   return <PrintPagesPanel pages={rows} makerworld={login ? { savedAt: login.savedAt } : null} />;
 }
