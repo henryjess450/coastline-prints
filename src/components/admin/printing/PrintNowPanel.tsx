@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { controlAction, declineAction, goAction, prepareNowAction, saveEmptyPlateAction, scheduleAction, setSlotsAction, savePlateAreaAction, setServiceAction } from "@/app/admin/print-actions";
+import { controlAction, declineAction, goAction, moveAction, prepareNowAction, saveEmptyPlateAction, scheduleAction, setSlotsAction, savePlateAreaAction, setServiceAction } from "@/app/admin/print-actions";
 import { answerColourAction } from "@/app/admin/page-actions";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -32,7 +32,7 @@ export type JobRow = {
   at: string;
 };
 
-type Live = { configured: boolean; online: boolean; state: string; percent: number; remainingMin: number; job: string; slots: Slot[]; loaded: number | null; error: string | null; plateClear?: boolean; filament?: FilamentMonth[] };
+type Live = { configured: boolean; online: boolean; state: string; percent: number; remainingMin: number; job: string; slots: Slot[]; loaded: number | null; error: string | null; plateClear?: boolean; filament?: FilamentMonth[]; /** Colour requests still open. */ asked?: string[] };
 type Area = { x: number; y: number; w: number; h: number };
 
 const STATUS: Record<string, { label: string; tone: string }> = {
@@ -107,6 +107,9 @@ export function PrintNowPanel(p: {
     });
 
   const active = p.jobs.filter((j) => ["ASK", "READY", "NEEDS_FILE", "WAITING", "STARTING", "PRINTING", "PREPARING"].includes(j.status));
+  const line = active.filter((j) => j.status === "WAITING");
+  // Loading a colour someone asked for answers them by itself.
+  const asked = p.asked.filter((a) => !live?.asked || live.asked.includes(a.id));
   const past = p.jobs.filter((j) => !active.includes(j));
 
   return (
@@ -121,18 +124,19 @@ export function PrintNowPanel(p: {
       </header>
       {msg && <p className={cn("text-sm", msg.ok ? "text-success" : "text-danger")}>{msg.text}</p>}
 
-      {p.asked.length > 0 && (
+      {asked.length > 0 && (
         <Card className="p-5">
           <h2 className="font-display text-lg font-bold">Colours people asked for</h2>
+          <p className="text-sm text-muted">These go away by themselves once the colour is set on a spool in the AMS.</p>
           <ul className="mt-2 divide-y divide-line">
-            {p.asked.map((a) => (
+            {asked.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
                 <span className="size-8 shrink-0 rounded-full border border-line bg-elev" style={a.hex ? { background: a.hex } : undefined} />
                 <span className="min-w-32 flex-1 break-words">
                   <span className="block font-medium">{a.name}</span>
                   <span className="block text-sm text-muted">{a.who}</span>
                 </span>
-                <Button size="sm" disabled={pending} onClick={() => act(() => answerColourAction(a.id, true), `${a.who} will see that ${a.name} is in the AMS.`)}>
+                <Button size="sm" disabled={pending} onClick={() => act(() => answerColourAction(a.id, true), "Done. It's off their page too.")}>
                   It&apos;s in the AMS
                 </Button>
                 <Button size="sm" variant="secondary" disabled={pending} onClick={() => act(() => answerColourAction(a.id, false), `${a.who} will see that it's not this time.`)}>
@@ -234,6 +238,7 @@ export function PrintNowPanel(p: {
       <section className="space-y-3">
         <h2 className="font-display text-xl font-bold">Prints</h2>
         {active.length === 0 && <p className="text-sm text-muted">Nothing waiting.</p>}
+        {line.length > 1 && <QueueOrder line={line} pending={pending} onMove={(id, to) => act(() => moveAction(id, to))} />}
         {active.map((j) => (
           <Card key={j.id} className="space-y-3 p-5">
             <JobHeader j={j} />
@@ -291,6 +296,43 @@ export function PrintNowPanel(p: {
   );
 }
 
+/** The line, in the order it prints, with buttons to move things. */
+export function QueueOrder({ line, pending, onMove }: { line: JobRow[]; pending: boolean; onMove: (id: string, to: "first" | "up" | "down") => void }) {
+  return (
+    <Card className="p-5">
+      <h3 className="font-display text-lg font-bold">Up next</h3>
+      <p className="text-sm text-muted">Prints go in this order. If one can&apos;t start yet (a set time, or too long for today), the next one that can goes instead.</p>
+      <ol className="mt-2 divide-y divide-line">
+        {line.map((j, i) => (
+          <li key={j.id} className="flex flex-wrap items-center gap-3 py-3">
+            <span className="w-5 shrink-0 text-center font-mono text-sm text-muted">{i + 1}</span>
+            <JobPhoto src={j.photo} className="size-11 rounded-lg" />
+            <span className="min-w-32 flex-1">
+              <span className="block break-words font-medium">{j.title}</span>
+              <span className="block text-xs text-muted">{[j.time && `about ${j.time}`, j.startAfter && `starts ${startLabel(j.startAfter)}`].filter(Boolean).join(" · ")}</span>
+            </span>
+            <span className="ml-auto flex gap-2">
+              {i > 1 && (
+                <Button size="sm" variant="ghost" disabled={pending} onClick={() => onMove(j.id, "first")}>
+                  Make first
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" disabled={pending || i === 0} aria-label={`Move ${j.title} up`} onClick={() => onMove(j.id, "up")}>
+                ↑
+              </Button>
+              <Button size="sm" variant="secondary" disabled={pending || i === line.length - 1} aria-label={`Move ${j.title} down`} onClick={() => onMove(j.id, "down")}>
+                ↓
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+const startLabel = (iso: string) => new Date(iso).toLocaleString("en-CA", { timeZone: "America/Vancouver", weekday: "short", hour: "numeric", minute: "2-digit" });
+
 /** 323 → "5 h 23 min", 45 → "45 min". */
 function timeLeft(min: number) {
   const m = Math.max(0, Math.round(min));
@@ -309,7 +351,7 @@ function JobHeader({ j, small }: { j: JobRow; small?: boolean }) {
           {j.source === "upload" ? "Your file" : j.source === "page" ? "Print page" : "Order"}
           {j.time && ` · about ${j.time}`}
           {j.grams ? ` · ${Math.round(j.grams)} g` : ""}
-          {j.startAfter && j.status === "WAITING" && ` · starts ${new Date(j.startAfter).toLocaleString("en-CA", { timeZone: "America/Vancouver", weekday: "short", hour: "numeric", minute: "2-digit" })}`}
+          {j.startAfter && j.status === "WAITING" && ` · starts ${startLabel(j.startAfter)}`}
         </div>
       </div>
       <span className={cn("shrink-0 text-sm font-medium", s.tone)}>{s.label}</span>

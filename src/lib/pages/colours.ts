@@ -3,7 +3,8 @@ import type { PrintPage } from "@/generated/prisma/client";
 import { getEffectiveConfig } from "@/lib/config/effective";
 import { db } from "@/lib/db";
 import { pushOwner } from "@/lib/notify/push";
-import { PageError } from "./prints";
+import { printerLive } from "@/lib/bambu/printer";
+import { colourName, materialOf, PageError } from "./prints";
 
 /*
  * "Can you put this colour in the AMS?" Someone asks on their print page, you
@@ -21,10 +22,27 @@ export async function askableColours(loaded: { name: string; material: string | 
     .flatMap((m) => m.colors.filter((c) => c.available && !loaded.some((s) => s.material === m.id && s.name === c.name)).map((c) => ({ id: `${m.id}:${c.id}`, name: c.name.includes(m.id) ? c.name : `${c.name} ${m.id}`, hex: c.hex })));
 }
 
-/** What this person asked for: anything unanswered, and answers from the last few days. */
+/** Requests for a colour that's in the AMS now are done, so they go away by themselves (checked every minute). */
+export async function closeLoadedColours(printerId: string) {
+  const open = await db.colourRequest.findMany({ where: { status: "OPEN" } });
+  if (!open.length) return;
+  const live = await printerLive(printerId);
+  if (!live.online) return;
+  // "Dark Blue PLA", the way askableColours names them.
+  const loaded = live.slots.flatMap((s) => {
+    const material = s.empty ? null : materialOf(s.type);
+    if (!material || !s.color) return [];
+    const name = colourName(s.color, s.type);
+    return [(name.includes(material) ? name : `${name} ${material}`).toLowerCase()];
+  });
+  const ids = open.filter((r) => loaded.includes(r.name.toLowerCase())).map((r) => r.id);
+  if (ids.length) await db.colourRequest.updateMany({ where: { id: { in: ids }, status: "OPEN" }, data: { status: "DONE" } });
+}
+
+/** What this person asked for that isn't loaded yet, and a "not this time" for a few days. Loaded ones are in the list of spools. */
 export async function askedColours(pageId: string) {
-  const rows = await db.colourRequest.findMany({ where: { pageId, OR: [{ status: "OPEN" }, { status: { in: ["DONE", "NO"] }, updatedAt: { gte: new Date(Date.now() - 3 * DAY) } }] }, orderBy: { createdAt: "desc" }, take: 6 });
-  return rows.map((r) => ({ id: r.id, name: r.name, hex: r.hex, status: r.status as "OPEN" | "DONE" | "NO" }));
+  const rows = await db.colourRequest.findMany({ where: { pageId, OR: [{ status: "OPEN" }, { status: "NO", updatedAt: { gte: new Date(Date.now() - 3 * DAY) } }] }, orderBy: { createdAt: "desc" }, take: 6 });
+  return rows.map((r) => ({ id: r.id, name: r.name, hex: r.hex, status: r.status as "OPEN" | "NO" }));
 }
 
 /** `colour` is one of askableColours; `other` is typed in. */

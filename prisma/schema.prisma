@@ -831,6 +831,8 @@ model MachineJob {
   finishedAt  DateTime?
   /// How far it got (0 to 100), saved each minute, so a stopped print still counts the filament it used.
   printedPercent Int?
+  /// Its place in line, once you've moved something in the queue (lib/bambu/queue.ts).
+  queuePos    Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

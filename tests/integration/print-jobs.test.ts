@@ -15,6 +15,7 @@ vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear 
 
 const { db } = await import("@/lib/db");
 const { approveJob, createUploadJob, machineTick, sayPlateClear, scheduleWaiting, startWaitingNow } = await import("@/lib/bambu/jobs");
+const { moveInLine, waitingInLine } = await import("@/lib/bambu/queue");
 const { setPrinterService } = await import("@/lib/printers/service");
 
 const sliced = (seconds: number) =>
@@ -188,5 +189,41 @@ describe('"The plate is clear"', () => {
     fake.job = "a different print";
     await approveJob((await file()).id, [0], { anyTime: true });
     expect(fake.started).toEqual([]);
+  });
+});
+
+describe("the line", () => {
+  const add = (title: string, source: string, minute: number) => db.machineJob.create({ data: { printerId: "a1-mini", title, source, status: "WAITING", fileKey: "x", approvedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)) } });
+  const names = async () => (await waitingInLine()).map((j) => j.title);
+
+  it("keeps your order, and new prints join by the usual rule", async () => {
+    const luca = await add("Luca", "page", 0);
+    const o1 = await add("O1", "order", 1);
+    const o2 = await add("O2", "order", 2);
+    expect(await names()).toEqual(["O1", "O2", "Luca"]);
+    await moveInLine(luca.id, "up");
+    expect(await names()).toEqual(["O1", "Luca", "O2"]);
+    await moveInLine(luca.id, "first");
+    await moveInLine(luca.id, "up"); // already first
+    expect(await names()).toEqual(["Luca", "O1", "O2"]);
+    await add("O3", "order", 3);
+    await add("Sam", "page", 4);
+    expect(await names()).toEqual(["Luca", "O1", "O2", "O3", "Sam"]);
+    await moveInLine(o1.id, "down");
+    await moveInLine(o2.id, "down");
+    expect(await names()).toEqual(["Luca", "O1", "O2", "O3", "Sam"]);
+    await db.machineJob.update({ where: { id: luca.id }, data: { status: "DONE" } });
+    expect(await moveInLine(luca.id, "down")).toBe(false);
+  });
+
+  it("starts whatever you put first", async () => {
+    const a = await createUploadJob("a1-mini", "a.gcode.3mf", sliced(600)), b = await createUploadJob("a1-mini", "b.gcode.3mf", sliced(600));
+    fake.idle = false;
+    await approveJob(a.id, [0], { anyTime: true });
+    await approveJob(b.id, [0], { anyTime: true });
+    await moveInLine(b.id, "up");
+    fake.idle = true;
+    await machineTick();
+    expect(fake.started).toEqual([expect.objectContaining({ title: "b" })]);
   });
 });

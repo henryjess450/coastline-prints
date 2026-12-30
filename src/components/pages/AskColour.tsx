@@ -4,7 +4,7 @@ import type { PageStatus } from "@/lib/pages/prints";
 import s from "./print-page.module.css";
 
 type Ask = PageStatus["ask"];
-const SAID = { OPEN: "Asked. Henry will see it.", DONE: "It's in the AMS now", NO: "Not this time, sorry" };
+const SAID = { OPEN: "Asked. Henry will see it.", NO: "Not this time, sorry" };
 
 /** "Can you put this colour in?", under the spools. `send` gives back an error, or nothing. */
 export function AskColour({ ask, send }: { ask: Ask; send: (body: { colour?: string; other?: string; takeBack?: string }) => Promise<string | undefined> }) {

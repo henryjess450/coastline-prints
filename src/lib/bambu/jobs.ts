@@ -1,4 +1,6 @@
 import "server-only";
+import { closeLoadedColours } from "@/lib/pages/colours";
+import { waitingInLine } from "./queue";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { onDemand, printers } from "@config/printers";
 import { logError } from "@/lib/api";
@@ -434,10 +436,7 @@ async function printProblem(jobId: string, kind: "failed" | "error" | "stuck" | 
 
 /** Starts the first waiting print that can go now, and says which. */
 async function startNext() {
-  const waiting = await db.machineJob.findMany({ where: { status: "WAITING" }, orderBy: { approvedAt: "asc" } });
-  // Paid orders and your own files go ahead of prints from print pages.
-  waiting.sort((a, b) => Number(a.source === "page") - Number(b.source === "page"));
-  for (const j of waiting) if ((await tryStart(j.id, { anyTime: j.source === "upload" })) === "started") return j.title;
+  for (const j of await waitingInLine()) if ((await tryStart(j.id, { anyTime: j.source === "upload" })) === "started") return j.title;
   return null;
 }
 
@@ -461,6 +460,7 @@ export async function machineTick() {
     const live = await printerLive(onDemand.printerId, 0);
     if (live.online && !isIdle(live)) await forgetPlateOk(onDemand.printerId);
   }
+  await closeLoadedColours(onDemand.printerId).catch((err) => logError("machine:colours", err));
   await startNext();
   const printing = await db.machineJob.findMany({ where: { status: "PRINTING" } });
   for (const j of printing) {

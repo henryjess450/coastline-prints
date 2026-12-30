@@ -37,7 +37,7 @@ vi.mock("@/lib/bambu/slice", async (orig) => ({
 const { db } = await import("@/lib/db");
 const auth = await import("@/lib/pages/auth");
 const { isPublicAddress, checkUrl } = await import("@/lib/pages/fetch");
-const { modelFromLink, pickInstance } = await import("@/lib/pages/links");
+const { modelFromLink, pickInstance, pickVersion } = await import("@/lib/pages/links");
 const { overLimit, usage } = await import("@/lib/pages/limits");
 const { startRun, viewRun } = await import("@/lib/pages/runs");
 const progressRoute = await import("@/app/api/for/[slug]/progress/route");
@@ -55,7 +55,7 @@ const { getStorage } = await import("@/lib/storage");
 const { pictureIn } = await import("@/lib/bambu/job-photo");
 const jobPhotoRoute = await import("@/app/api/admin/printing/photo/route");
 const colourRoute = await import("@/app/api/for/[slug]/colour/route");
-const { openColourRequests } = await import("@/lib/pages/colours");
+const { closeLoadedColours, openColourRequests } = await import("@/lib/pages/colours");
 const emailRoute = await import("@/app/api/for/[slug]/email/route");
 const watchRoute = await import("@/app/api/watch/[token]/route");
 const photoRoute = await import("@/app/api/watch/[token]/photo/route");
@@ -148,6 +148,32 @@ describe("links", () => {
     await expect(modelFromLink("https://www.printables.com/model/3161-3d-benchy", null, get)).rejects.toThrow(/Printables/);
   });
 
+  it("takes the multicolour version of a listing, unless told otherwise", async () => {
+    const version = (id: number, colours: string[], dev = "N1", printCount = 0) => ({ id, profileId: id * 10, title: `v${id}`, printCount, extention: { modelInfo: { compatibility: { devModelName: dev }, plates: [{ index: 1, filaments: colours.map((color) => ({ type: "PLA", color })) }] } } });
+    const d = { defaultInstanceId: 1, instances: [version(1, ["#FFFFFF"]), version(2, ["#1", "#2", "#3", "#4", "#5"], "N1", 900), version(3, ["#1", "#2"], "N1", 5), version(4, ["#1", "#2"], "N1", 50), version(5, ["#1", "#2"], "C11", 999)] };
+    expect(pickVersion(d, null)).toMatchObject({ inst: { id: 4 }, usual: { id: 1 } });
+    expect(pickVersion(d, "10").inst?.id).toBe(4); // every link has the default's number
+    expect(pickVersion({ ...d, defaultInstanceId: 3 }, "10")).toMatchObject({ inst: { id: 1 } }); // they picked this one
+    expect(pickVersion({ ...d, defaultInstanceId: 3 }, null).usual).toBeUndefined();
+
+    const part = (filament: number, x: number) => ({ item: 0, vertices: Float32Array.from([0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10]), triangles: Uint32Array.from([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]), paint: Array(4).fill(null), transform: [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0], filament, kind: "normal_part" });
+    const two = recolour([part(1, 0), part(2, 20)], (n) => n, 1, "two"), one = recolour([part(1, 0)], (n) => n, 1, "one");
+    const site = (files: Record<string, Uint8Array>) => (async (u: string | URL) => {
+      const url = String(u), id = /instance\/(\d+)\//.exec(url)?.[1] ?? /f\/(\d+)/.exec(url)?.[1];
+      return { status: 200, type: "", name: null, url, body: url.includes("/design/") ? strToU8(JSON.stringify({ title: "Dragon", ...d })) : url.includes("/instance/") ? strToU8(JSON.stringify({ name: "x.3mf", url: `https://files.example.com/f/${id}` })) : files[id!] };
+    }) as unknown as Parameters<typeof modelFromLink>[2];
+    const link = "https://makerworld.com/en/models/123#profileId-10";
+    const f = await modelFromLink(link, "tok", site({ 4: two, 1: one }));
+    expect(f).toMatchObject({ bytes: two, swapped: { using: "v4", usual: "1" } });
+    expect(await prepare(page, f, opts)).toMatchObject({ choose: "colours", instead: { using: "v4", version: "1" } });
+    expect(await modelFromLink(link, "tok", site({ 4: two, 1: one }), undefined, "1")).toMatchObject({ bytes: one, swapped: undefined });
+    // Its colours only change partway up, which can't be printed: the usual one after all.
+    expect(await modelFromLink(link, "tok", site({ 4: one, 1: two }))).toMatchObject({ bytes: two, swapped: undefined });
+
+    const zip = { name: "all.zip", bytes: zipSync({ "a.stl": cube(20), "one.3mf": one, "two.3mf": two }) };
+    expect(await prepare(page, zip, opts)).toMatchObject({ choose: "colours", instead: { using: "two.3mf", files: ["one.3mf", "two.3mf", "a.stl"] } });
+    expect(await prepare(page, { name: "b.zip", bytes: zipSync({ "a.stl": cube(20), "one.3mf": one }) }, opts)).toEqual({ choose: "file", options: ["one.3mf", "a.stl"] });
+  });
   it("prefers a profile made for the A1 Mini", () => {
     const mini = { id: 2, extention: { modelInfo: { compatibility: { devModelName: "N1" } } } };
     expect(pickInstance({ defaultInstanceId: 1, instances: [{ id: 1 }, mini] }, null)?.id).toBe(2);
@@ -303,8 +329,21 @@ describe("asking for a colour", () => {
     await db.outboxJob.deleteMany();
     const [r] = await openColourRequests();
     expect(r).toMatchObject({ who: page.name, name: "Dark Blue PLA", hex: "#1f3b8f" });
-    await db.colourRequest.update({ where: { id: r.id }, data: { status: "DONE" } });
-    expect((await pageStatus(page)).ask.asked).toMatchObject([{ name: "Dark Blue PLA", status: "DONE" }]);
+    await db.colourRequest.update({ where: { id: r.id }, data: { status: "NO" } });
+    expect((await pageStatus(page)).ask.asked).toMatchObject([{ name: "Dark Blue PLA", status: "NO" }]);
+  });
+
+  it("goes away by itself once the colour is in the AMS", async () => {
+    await ask({ colour: "PLA:dark-blue" });
+    await ask({ colour: "PLA:orange" });
+    await closeLoadedColours("a1-mini");
+    expect((await pageStatus(page)).ask.asked).toHaveLength(2);
+    const before = fake.slots;
+    fake.slots = [...before, slot(3, "PLA", "#1f3b8f")];
+    await closeLoadedColours("a1-mini");
+    expect((await openColourRequests()).map((r) => r.name)).toEqual(["Orange PLA"]);
+    expect((await pageStatus(page)).ask.asked).toMatchObject([{ name: "Orange PLA", status: "OPEN" }]);
+    fake.slots = before;
   });
 
   it("takes typed ones, three at a time, once each, and they can be taken back", async () => {

@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { getPlateRef } from "@/lib/bambu/camera";
 import { filamentByMonth } from "@/lib/bambu/filament-log";
 import { ACTIVE, type JobFilament } from "@/lib/bambu/jobs";
+import { waitingInLine } from "@/lib/bambu/queue";
 import { bambuSettings } from "@/lib/bambu/printer";
 import { slicerReady } from "@/lib/bambu/slice";
 import { durationLabel } from "@/lib/bambu/window";
@@ -27,7 +28,7 @@ export const dynamic = "force-dynamic";
 export default async function PrintNowPage() {
   await requireAdmin();
   const printerId = onDemand.printerId;
-  const [cfg, service, plate, jobs, waitingItems, filament, asked] = await Promise.all([
+  const [cfg, service, plate, jobs, waitingItems, filament, asked, line] = await Promise.all([
     getEffectiveConfig(),
     getPrinterService(),
     getPlateRef(printerId),
@@ -40,10 +41,15 @@ export default async function PrintNowPage() {
     }),
     filamentByMonth(3),
     openColourRequests(),
+    waitingInLine(printerId),
   ]);
   const colourOf = (material: string, colorId: string) => cfg.materials.find((m) => m.id === material)?.colors.find((c) => c.id === colorId)?.hex ?? "#888888";
   const items = await db.orderItem.findMany({ where: { id: { in: jobs.map((j) => j.orderItemId).filter((x): x is string => !!x) } }, include: { product: { select: { images: true } } } });
   const jobbed = new Set((await db.machineJob.findMany({ where: { orderItemId: { in: waitingItems.map((i) => i.id) }, status: { notIn: ["CANCELLED", "FAILED"] } }, select: { orderItemId: true } })).map((j) => j.orderItemId));
+
+  // Printing first, then what needs you, then the line in the order it goes.
+  const place = (j: (typeof jobs)[number]) => (["PRINTING", "STARTING"].includes(j.status) ? -2 : j.status === "WAITING" ? line.findIndex((l) => l.id === j.id) : -1);
+  jobs.sort((a, b) => place(a) - place(b));
 
   const rows: JobRow[] = jobs.map((j) => {
     const it = items.find((i) => i.id === j.orderItemId);

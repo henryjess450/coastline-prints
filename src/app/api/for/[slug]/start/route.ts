@@ -15,11 +15,11 @@ const MAX = 100_000_000;
 let last: { key: string; model: ModelFile; at: number } | null = null;
 const KEEP_MS = 10 * 60_000, KEEP_BYTES = 40_000_000;
 
-async function fromLink(pageId: string, link: string, onPart: (part: number) => void) {
-  const key = `${pageId} ${link}`;
+async function fromLink(pageId: string, link: string, version: string, onPart: (part: number) => void) {
+  const key = `${pageId} ${version} ${link}`;
   if (last?.key === key && Date.now() - last.at < KEEP_MS) return last.model;
   last = null;
-  const model = await modelFromLink(link, (await makerworldLogin())?.token ?? null, undefined, onPart);
+  const model = await modelFromLink(link, (await makerworldLogin())?.token ?? null, undefined, onPart, version || undefined);
   if (model.bytes.byteLength <= KEEP_BYTES) last = { key, model, at: Date.now() };
   return model;
 }
@@ -57,7 +57,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     if (colours === null) return apiError(400, "Pick a spool for every colour.");
     const report = startRun(text("run"), page.id);
     const file = form.get("file");
-    const model = file instanceof File && file.size ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } : await fromLink(page.id, text("link").slice(0, 2000), (part) => report("download", part));
+    const model = file instanceof File && file.size ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } : await fromLink(page.id, text("link").slice(0, 2000), text("version").slice(0, 20), (part) => report("download", part));
     if (model.bytes.byteLength > MAX) return apiError(400, "That file is over 100 MB.");
     report("download", 1);
     const supports = text("supports");

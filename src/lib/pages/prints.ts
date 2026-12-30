@@ -11,7 +11,7 @@ import { placedStl, sliceColours, sliceItem, slicerReady } from "@/lib/bambu/sli
 import { durationLabel, whenLabel } from "@/lib/bambu/window";
 import { pushOwner } from "@/lib/notify/push";
 import { db } from "@/lib/db";
-import { coloursUsed, recolour } from "@/lib/model/recolour";
+import { coloursUsed, multicolour, recolour } from "@/lib/model/recolour";
 import { isZip, parse3mf, type Parsed3mf } from "@/lib/model/threemf";
 import { parseStl } from "@/lib/stl/parse";
 import { isOutOfService } from "@/lib/printers/service";
@@ -106,7 +106,9 @@ export type PrepareOpts = { slot: number; color: string | null; pick?: string; p
 type SpoolPick = { slot: number; color: string | null };
 /** One of the colours in a file: its number there, what it looks like, and how much of the surface it covers. */
 export type FileColour = { n: number; hex: string | null; name: string; share: number };
-export type Prepared = { jobId: string } | { choose: "colours"; options: FileColour[] } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] };
+/** What we went with by ourselves, and how to pick something else: another version of the listing, or another file in the zip. */
+export type Instead = { using: string; version?: string; files?: string[] };
+export type Prepared = { jobId: string } | ({ instead?: Instead } & ({ choose: "colours"; options: FileColour[] } | { choose: "file"; options: string[] } | { choose: "plate"; options: number[] }));
 
 /**
  * Checks the file, then in the background slices it and sends it to the
@@ -119,10 +121,18 @@ export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, 
   if (!slicerReady()) throw new PageError("The slicer isn't running on the server right now.");
   const material = await spoolMaterial(o.slot);
   const models = modelsIn(file);
-  const chosen = models.length === 1 ? models[0] : models.find((m) => m.name === o.pick);
-  if (!chosen) return { choose: "file", options: models.map((m) => m.name).slice(0, 60) };
+  // 3MFs first: they know their colours, plates and supports. One in several colours is used unless you pick another.
+  models.sort((a, b) => Number(isZip(b.bytes)) - Number(isZip(a.bytes)));
+  const files = models.map((m) => m.name).slice(0, 60);
+  let chosen = models.length === 1 ? models[0] : models.find((m) => m.name === o.pick);
+  let instead: Instead | undefined = file.swapped && { using: file.swapped.using, version: file.swapped.usual };
+  if (!chosen && !o.pick) {
+    chosen = models.slice(0, 6).find((m) => isZip(m.bytes) && multicolour(m.bytes));
+    if (chosen) instead = { using: chosen.name.split("/").pop()!, files };
+  }
+  if (!chosen) return { choose: "file", options: files };
   const info = projectInfo(chosen.bytes);
-  if (info.plates > 1 && !o.plate) return { choose: "plate", options: Array.from({ length: Math.min(info.plates, 36) }, (_, i) => i + 1) };
+  if (info.plates > 1 && !o.plate) return { choose: "plate", instead, options: Array.from({ length: Math.min(info.plates, 36) }, (_, i) => i + 1) };
 
   let positions: Float32Array;
   let project: Parsed3mf | null = null;
@@ -140,7 +150,7 @@ export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, 
   if (scale > most + 1e-6) throw new PageError(`Too big for the printer at ${o.scale}%. The most that fits is ${Math.floor(most * 100)}%.`);
 
   const colours = project ? coloursUsed(project.parts) : [];
-  if (colours.length > 1 && !o.colours) return { choose: "colours", options: fileColours(project!, colours, material) };
+  if (colours.length > 1 && !o.colours) return { choose: "colours", instead, options: fileColours(project!, colours, material) };
   const match = colours.length > 1 && o.colours && o.colours !== "one" ? await matchSpools(project!, colours, o.colours) : null;
 
   if ((await db.machineJob.count({ where: { pageId: page.id, status: { in: ["PREPARING", "READY", "WAITING"] } } })) >= 5) throw new PageError("You have 5 prints lined up already. Remove one first.");

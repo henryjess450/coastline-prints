@@ -5,12 +5,13 @@ import { Notifications } from "@/components/admin/Notifications";
 import { PlateClear } from "@/components/admin/printing/PlateClear";
 import { AmsSlots } from "@/components/admin/printing/AmsEditor";
 import { FilamentUsed } from "@/components/admin/printing/FilamentUsed";
+import { QueueOrder, type JobRow } from "@/components/admin/printing/PrintNowPanel";
 import { JobStarter, type Slot } from "@/components/admin/printing/JobStarter";
 import { PrintProgressCard } from "@/components/orders/LivePrint";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/cn";
 
-export type Tab = "spools" | "schedule" | "ams" | "weekend" | "live" | "filament" | "alerts" | "plate";
+export type Tab = "spools" | "schedule" | "ams" | "weekend" | "live" | "filament" | "alerts" | "plate" | "line";
 const TABS: { id: Tab; label: string }[] = [
   { id: "spools", label: "1 · Spool pick saves" },
   { id: "schedule", label: "2 · Schedule a print" },
@@ -20,6 +21,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "filament", label: "6 · Filament used" },
   { id: "alerts", label: "7 · Problem emails" },
   { id: "plate", label: "8 · Plate button and notifications" },
+  { id: "line", label: "9 · Move the queue" },
 ];
 
 const slots: Slot[] = [
@@ -36,6 +38,29 @@ const palette = [
 ];
 const want = { type: "PLA", color: "#C0C0C0", name: "Silver LightLab" };
 const fake = async () => ({ ok: true, message: "Saved. (preview)" });
+
+const waiting = [
+  { id: "a", title: "CP-1234 dragon.stl", time: "2 h 10 min", startAfter: null },
+  { id: "b", title: "Luca Arduini: Folding Knife Trainer", time: "3 h 40 min", startAfter: "2026-12-31T15:30:00Z" },
+  { id: "c", title: "Luca Arduini: Hunger games flint striker", time: "55 min", startAfter: "2026-12-31T15:30:00Z" },
+].map((j) => ({ ...j, photo: "/icon.png" }) as JobRow);
+
+function LinePreview() {
+  const [line, setLine] = useState(waiting);
+  return (
+    <QueueOrder
+      line={line}
+      pending={false}
+      onMove={(id, to) =>
+        setLine((l) => {
+          const i = l.findIndex((j) => j.id === id), rest = l.filter((j) => j.id !== id);
+          rest.splice(to === "first" ? 0 : i + (to === "up" ? -1 : 1), 0, l[i]);
+          return rest;
+        })
+      }
+    />
+  );
+}
 
 function Header({ title, meta, status }: { title: string; meta: string; status: string }) {
   return (
@@ -156,6 +181,7 @@ export function PrintingPreview({ tab, emails, weekend }: { tab: Tab; emails: { 
           </>
         )}
       </div>
+      {tab === "line" && <LinePreview />}
     </div>
   );
 }

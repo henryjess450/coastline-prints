@@ -1,0 +1,1 @@
+ALTER TABLE "MachineJob" ADD COLUMN "queuePos" INTEGER;

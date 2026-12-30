@@ -1,4 +1,5 @@
 import "server-only";
+import { multicolour } from "@/lib/model/recolour";
 import { fetchPublic, LinkError, checkUrl, type Fetched } from "./fetch";
 
 /*
@@ -10,7 +11,7 @@ import { fetchPublic, LinkError, checkUrl, type Fetched } from "./fetch";
  */
 
 type Get = typeof fetchPublic;
-export type ModelFile = { name: string; bytes: Uint8Array; /** The listing's photo. */ photo?: Uint8Array | null };
+export type ModelFile = { name: string; bytes: Uint8Array; /** The listing's photo. */ photo?: Uint8Array | null; /** Set when we took the listing's multicolour version (`using`) over its usual one. */ swapped?: { using: string; usual: string } };
 
 const MW = "https://api.bambulab.com/v1/design-service";
 
@@ -21,17 +22,42 @@ export function makerworldIds(url: URL) {
   return { design: id, profile: /profileId-(\d+)/i.exec(url.hash)?.[1] ?? null };
 }
 
-type Instance = { id: number; profileId?: number; title?: string; extention?: { modelInfo?: { compatibility?: { devModelName?: string }; otherCompatibility?: { devModelName?: string }[] } } };
+type Plate = { index?: number; filaments?: { type?: string; color?: string }[] };
+type Instance = { id: number; profileId?: number; title?: string; printCount?: number; extention?: { modelInfo?: { plates?: Plate[]; compatibility?: { devModelName?: string }; otherCompatibility?: { devModelName?: string }[] } } };
+
+const forMini = (i: Instance) => {
+  const m = i.extention?.modelInfo;
+  return m?.compatibility?.devModelName === "N1" || !!m?.otherCompatibility?.some((c) => c.devModelName === "N1");
+};
+
+/** How many colours a plate prints in. Support material doesn't count. */
+const plateColours = (p: Plate) => new Set((p.filaments ?? []).filter((f) => /^(PLA|PETG)/i.test(f.type ?? "")).map((f) => f.color?.toUpperCase())).size;
+const colourCount = (i: Instance) => Math.max(0, ...(i.extention?.modelInfo?.plates ?? []).map(plateColours));
+
+/**
+ * The version to print: a multicolour one if the listing has it, with the usual
+ * one it replaced. MakerWorld puts the default version's number in every link,
+ * so only a link to another version counts as having chosen one.
+ */
+export function pickVersion(d: Parameters<typeof pickInstance>[0], profile: string | null): { inst?: Instance; usual?: Instance } {
+  const usual = pickInstance(d, profile);
+  if (!usual || colourCount(usual) > 1) return { inst: usual };
+  const chosen = !!profile && usual.id !== d.defaultInstanceId && [String(usual.id), String(usual.profileId)].includes(profile);
+  if (chosen) return { inst: usual };
+  // Four colours is one AMS. Then the ones made for this printer, then the most printed.
+  const rank = (i: Instance) => [colourCount(i) <= 4 ? 0 : 1, i.extention?.modelInfo?.compatibility?.devModelName === "N1" ? 0 : 1, -(i.printCount ?? 0)];
+  const multi = (d.instances ?? []).filter((i) => colourCount(i) > 1 && forMini(i)).sort((a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+  })[0];
+  return multi ? { inst: multi, usual } : { inst: usual };
+}
 
 /** The print profile in the link, else one made for the A1 Mini ("N1"), else the designer's default. */
 export function pickInstance(d: { instances?: Instance[]; defaultInstanceId?: number }, profile: string | null): Instance | undefined {
   const all = d.instances ?? [];
-  const mini = (i: Instance) => {
-    const m = i.extention?.modelInfo;
-    return m?.compatibility?.devModelName === "N1" || !!m?.otherCompatibility?.some((c) => c.devModelName === "N1");
-  };
   const def = all.find((i) => i.id === d.defaultInstanceId);
-  return all.find((i) => profile && (String(i.id) === profile || String(i.profileId) === profile)) ?? (def && mini(def) ? def : undefined) ?? all.find(mini) ?? def ?? all[0];
+  return all.find((i) => profile && (String(i.id) === profile || String(i.profileId) === profile)) ?? (def && forMini(def) ? def : undefined) ?? all.find(forMini) ?? def ?? all[0];
 }
 
 const jsonOf = (r: Fetched) => {
@@ -51,19 +77,31 @@ async function profileFile(instance: number, token: string, get: Get) {
   throw new LinkError("MakerWorld wouldn't hand over that file right now. Download the 3MF yourself and drop it here.");
 }
 
-async function fromMakerworld(ids: { design: string; profile: string | null }, token: string | null, get: Get, onPart?: (part: number) => void): Promise<ModelFile> {
+async function fromMakerworld(ids: { design: string; profile: string | null }, token: string | null, get: Get, onPart?: (part: number) => void, version?: string): Promise<ModelFile> {
   if (!token) throw new LinkError("MakerWorld isn't connected yet. Ask Henry to add his login in Admin > Print pages, or download the 3MF yourself and drop it here.");
   const r = await get(`${MW}/design/${ids.design}`, { maxBytes: 20_000_000, timeoutMs: 20_000 });
   const d = r.status === 200 ? (jsonOf(r) as (Parameters<typeof pickInstance>[0] & { title?: string; coverUrl?: string }) | null) : null;
   if (!d) throw new LinkError("MakerWorld couldn't find that model.");
-  const inst = pickInstance(d, ids.profile);
+  const asked = version ? d.instances?.find((i) => String(i.id) === version) : undefined;
+  const { inst, usual } = asked ? { inst: asked, usual: undefined } : pickVersion(d, ids.profile);
   if (!inst) throw new LinkError("That model has no print profile to download. Download its STL yourself and drop it here.");
-  const file = await profileFile(inst.id, token, get);
-  onPart?.(0);
   const cover = d.coverUrl ? get(d.coverUrl, { maxBytes: 15_000_000, timeoutMs: 15_000 }).then((c) => (c.status === 200 ? c.body : null), () => null) : null;
-  const got = await get(file.url, { onPart });
-  if (got.status !== 200) throw new LinkError("MakerWorld's file link didn't work. Try again.");
-  return { name: `${d.title || file.name || "MakerWorld model"}.3mf`, bytes: got.body, photo: await cover };
+  const download = async (i: Instance) => {
+    const file = await profileFile(i.id, token, get);
+    onPart?.(0);
+    const got = await get(file.url, { onPart });
+    if (got.status !== 200) throw new LinkError("MakerWorld's file link didn't work. Try again.");
+    return { name: `${d.title || file.name || "MakerWorld model"}.3mf`, bytes: got.body };
+  };
+  let file = await download(inst);
+  let swapped: ModelFile["swapped"];
+  if (usual) {
+    // Some only change colour partway up, which we can't print: then the usual version is the better one.
+    const plates = (inst.extention?.modelInfo?.plates ?? []).flatMap((p, i) => (plateColours(p) > 1 ? [p.index ?? i + 1] : []));
+    if (multicolour(file.bytes, plates)) swapped = { using: inst.title || "multicolour", usual: String(usual.id) };
+    else file = await download(usual);
+  }
+  return { ...file, photo: await cover, swapped };
 }
 
 /** Is this token still good? Used when you save it. */
@@ -73,11 +111,11 @@ export async function testMakerworldToken(token: string, get: Get = fetchPublic)
 
 const BROWSER_ONLY: Record<string, string> = { "printables.com": "Printables", "thingiverse.com": "Thingiverse", "thangs.com": "Thangs", "cults3d.com": "Cults3D", "myminifactory.com": "MyMiniFactory" };
 
-export async function modelFromLink(raw: string, token: string | null, get: Get = fetchPublic, onPart?: (part: number) => void): Promise<ModelFile> {
+export async function modelFromLink(raw: string, token: string | null, get: Get = fetchPublic, onPart?: (part: number) => void, version?: string): Promise<ModelFile> {
   const text = raw.trim();
   let url = checkUrl(/^https?:\/\//i.test(text) ? text.replace(/^http:/i, "https:") : `https://${text}`);
   const mw = makerworldIds(url);
-  if (mw) return fromMakerworld(mw, token, get, onPart);
+  if (mw) return fromMakerworld(mw, token, get, onPart, version);
   const site = Object.entries(BROWSER_ONLY).find(([h]) => url.hostname === h || url.hostname.endsWith(`.${h}`));
   if (site && !/\.(stl|3mf|zip)$/i.test(url.pathname)) throw new LinkError(`${site[1]} only lets people download, not websites. Download the file there and drop it here.`);
   const gh = url.hostname === "github.com" && /^\/([^/]+\/[^/]+)\/(?:blob|raw)\/(.+)$/.exec(url.pathname);

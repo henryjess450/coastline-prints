@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { colorDistance } from "@/lib/model/colors";
-import type { FileColour, PageStatus } from "@/lib/pages/prints";
+import type { FileColour, Instead, PageStatus } from "@/lib/pages/prints";
 import type { RunView } from "@/lib/pages/runs";
 import { AskColour } from "./AskColour";
 import { PrintLoader } from "./PrintLoader";
@@ -12,7 +12,7 @@ import w from "./print-watch.module.css";
 
 type Slot = PageStatus["slots"][number];
 type Job = PageStatus["jobs"][number];
-type Reply = { error?: string; jobId?: string; choose?: "file" | "plate" | "colours"; options?: (string | number)[] | FileColour[]; sentTo?: string };
+type Reply = { error?: string; jobId?: string; choose?: "file" | "plate" | "colours"; options?: (string | number)[] | FileColour[]; sentTo?: string; instead?: Instead };
 
 /** Where this page's API is: "/api/for/<slug>". */
 const Api = createContext("");
@@ -367,6 +367,18 @@ export function MatchColours({ colours, slots, slot, busy, onPrint }: { colours:
   );
 }
 
+/** It found a multicolour one and used that. Here's the way out. */
+export function UsingMulti({ using, other, busy, onOther }: { using: string; other: string; busy: boolean; onOther: () => void }) {
+  return (
+    <div className={s.using}>
+      <span>Using the multicolour one: {using}</span>
+      <button type="button" className={s.quiet} disabled={busy} onClick={onOther}>
+        {other}
+      </button>
+    </div>
+  );
+}
+
 function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; slots: Slot[]; over: string | null; begin: Begin; onAdded: () => Promise<void> }) {
   const api = useContext(Api);
   const [link, setLink] = useState("");
@@ -377,18 +389,27 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
   const [error, setError] = useState("");
   const [ask, setAsk] = useState<{ kind: "file" | "plate"; options: (string | number)[]; pick?: string } | null>(null);
   const [match, setMatch] = useState<{ colours: FileColour[]; pick?: string; plate?: string } | null>(null);
+  // What it went with by itself (a multicolour version), and the version you picked over that.
+  const [instead, setInstead] = useState<Instead | null>(null);
+  const [version, setVersion] = useState("");
   const [drag, setDrag] = useState(false);
+
+  const forget = () => {
+    setAsk(null);
+    setMatch(null);
+    setInstead(null);
+    setVersion("");
+  };
 
   const choose = (f: File | null | undefined) => {
     if (!f) return;
     setFile(f);
     setLink("");
-    setAsk(null);
-    setMatch(null);
+    forget();
     setError("");
   };
 
-  const add = async (extra: { pick?: string; plate?: string; colours?: string } = {}) => {
+  const add = async (extra: { pick?: string; plate?: string; colours?: string; version?: string } = {}) => {
     if (!slot) return;
     const form = new FormData();
     if (file) form.set("file", file);
@@ -399,7 +420,7 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
     form.set("color", slot.color ?? "");
     form.set("scale", scale);
     form.set("supports", supports);
-    for (const [k, v] of Object.entries(extra)) if (v) form.set(k, v);
+    for (const [k, v] of Object.entries({ version, ...extra })) if (v) form.set(k, v);
     setBusy(true);
     setError("");
     const r = await upload(`${api}/start`, form, (part) => file && run.say({ stage: "download", percent: 10 + Math.round(part * 28), message: null }));
@@ -408,14 +429,18 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
       setError(r.error);
       return run.say({ stage: "error", percent: 0, message: r.error });
     }
-    if (r.choose) run.say(null);
+    if (r.choose) {
+      run.say(null);
+      setInstead(r.instead ?? null);
+      if (extra.version) setVersion(extra.version);
+    }
     if (r.choose === "colours") {
       setAsk(null);
       return setMatch({ colours: r.options as FileColour[], pick: extra.pick, plate: extra.plate });
     }
     setMatch(null);
     if (r.choose) return setAsk({ kind: r.choose, options: (r.options ?? []) as (string | number)[], pick: extra.pick });
-    setAsk(null);
+    forget();
     setLink("");
     setFile(null);
     await onAdded();
@@ -442,8 +467,7 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
           onChange={(e) => {
             setLink(e.target.value);
             setFile(null);
-            setAsk(null);
-            setMatch(null);
+            forget();
           }}
         />
         <label
@@ -486,7 +510,20 @@ function NewPrint({ slot, slots, over, begin, onAdded }: { slot: Slot | null; sl
           {slot?.color && !over && <span className={s.dot} style={{ background: slot.color }} />}
           {over ? "No prints left" : slot ? `Print it in ${slot.name}` : "Pick a colour first"}
         </button>}
-        {match && slot && !over && <MatchColours key={`${slot.material}${match.colours.map((c) => c.n)}`} colours={match.colours} slots={slots} slot={slot} busy={busy} onPrint={(colours) => add({ pick: match.pick, plate: match.plate, colours })} />}
+        {instead && (match || ask) && (
+          <UsingMulti
+            using={instead.using}
+            other={instead.files ? "Choose another file" : "Use the usual version"}
+            busy={busy}
+            onOther={() => {
+              setInstead(null);
+              if (!instead.files) return void add({ version: instead.version });
+              setMatch(null);
+              setAsk({ kind: "file", options: instead.files });
+            }}
+          />
+        )}
+        {match && slot && !over && <MatchColours key={`${version}${slot.material}${match.colours.map((c) => c.n)}`} colours={match.colours} slots={slots} slot={slot} busy={busy} onPrint={(colours) => add({ pick: match.pick, plate: match.plate, colours })} />}
         {over && <p className={s.status}>{over}</p>}
         {error && (
           <p role="alert" className={s.err}>

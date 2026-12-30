@@ -6,7 +6,7 @@
  * (its printer, settings, other plates) is left behind.
  */
 import { strToU8, zipSync } from "fflate";
-import type { Part3mf } from "./threemf";
+import { parse3mf, type Part3mf } from "./threemf";
 
 /** Parts that get printed or cut away. The rest (modifiers, support painting volumes) need settings we don't carry over. */
 const KEEP = ["normal_part", "negative_part"];
@@ -120,4 +120,15 @@ export function recolour(parts: Part3mf[], to: (filament: number) => number, sca
     },
     { level: 1 },
   );
+}
+
+/** Does any of these plates (or the first few) show more than one colour? */
+export function multicolour(bytes: Uint8Array, plates = [1, 2, 3, 4, 5, 6]) {
+  return plates.some((n) => {
+    try {
+      return coloursUsed(parse3mf(bytes, n).parts).length > 1;
+    } catch {
+      return false;
+    }
+  });
 }

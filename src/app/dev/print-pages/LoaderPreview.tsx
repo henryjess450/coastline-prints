@@ -3,7 +3,7 @@ import { materials } from "@config/materials";
 import { AskColour } from "@/components/pages/AskColour";
 import { useEffect, useState } from "react";
 import { BenchyScene, PrintLoader } from "@/components/pages/PrintLoader";
-import { MatchColours } from "@/components/pages/PrintPageApp";
+import { MatchColours, UsingMulti } from "@/components/pages/PrintPageApp";
 import p from "@/components/pages/print-page.module.css";
 import { WatchCard } from "@/components/pages/PrintWatch";
 import w from "@/components/pages/print-watch.module.css";
@@ -61,7 +61,7 @@ const SPOOLS = [spool(0, "Black", "#161616"), spool(1, "White", "#FFFFFF"), spoo
 /** DEV: /dev/print-pages?match shows matching a model's colours to the spools. */
 /** Asking for a colour, answered on the spot. */
 export function AskPreview() {
-  const [asked, setAsked] = useState<{ id: string; name: string; hex: string | null; status: "OPEN" | "DONE" | "NO" }[]>([{ id: "1", name: "Orange PLA", hex: "#f2771a", status: "DONE" }]);
+  const [asked, setAsked] = useState<{ id: string; name: string; hex: string | null; status: "OPEN" | "NO" }[]>([{ id: "1", name: "Orange PLA", hex: "#f2771a", status: "NO" }]);
   const choices = materials.filter((m) => m.id !== "PLA-CF").flatMap((m) => m.colors.map((c) => ({ id: `${m.id}:${c.id}`, name: `${c.name} ${m.id}`, hex: c.hex })));
   return (
     <div className={p.shell}>
@@ -88,6 +88,8 @@ export function MatchPreview() {
         <h2>What do you want to print?</h2>
         <div className={p.card}>
           <div className={p.input} style={{ display: "flex", alignItems: "center" }}>makerworld.com/en/models/12345</div>
+          <div style={{ height: 16 }} />
+          <UsingMulti using="3 colours 0.2mm layer, 2 walls, 15% infill" other="Use the usual version" busy={false} onOther={() => setSaid("usual")} />
           <MatchColours slots={SPOOLS} slot={SPOOLS[3]} busy={false} onPrint={setSaid} colours={[{ n: 2, hex: "#FFFFFF", name: "White", share: 0.34 }, { n: 1, hex: "#DE4343", name: "Red", share: 0.33 }, { n: 4, hex: "#3F8E43", name: "Green", share: 0.18 }, { n: 3, hex: "#000000", name: "Black", share: 0.004 }]} />
         </div>
         <p className={p.status}>{said}</p>

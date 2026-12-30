@@ -6,6 +6,7 @@ import { logError } from "@/lib/api";
 import { savePlateRef, savePlateSettings, type PlateArea } from "@/lib/bambu/camera";
 import { approveJob, checkApprovalToken, declineJob, goJob, prepareOrderJobs, sayPlateClear, scheduleWaiting, setWaitingSlots, startOrderPrint, startWaitingNow, type ApproveResult } from "@/lib/bambu/jobs";
 import { forgetPlateOk } from "@/lib/bambu/plate-ok";
+import { moveInLine, type QueueMove } from "@/lib/bambu/queue";
 import { AMS_MATERIALS, controlPrinter, setAmsSlot } from "@/lib/bambu/printer";
 import { db } from "@/lib/db";
 import { setPrinterService } from "@/lib/printers/service";
@@ -43,6 +44,14 @@ export async function plateClearAction(printerId: string, clear: boolean): Promi
   revalidatePath(PATH);
   revalidatePath("/admin");
   return r;
+}
+
+/** Moves a waiting print in the line. */
+export async function moveAction(jobId: string, to: QueueMove): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  const ok = await moveInLine(jobId, to);
+  revalidatePath(PATH);
+  return ok ? { ok } : { ok, error: "That print isn't waiting any more." };
 }
 
 /** Picking a spool on a waiting print saves it straight away, so it starts with that spool by itself. */
