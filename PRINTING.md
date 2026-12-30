@@ -49,6 +49,10 @@ something.
   see it greyed out on the order page, orders can't be routed to it (a model
   only it can fit is refused with a note), and nothing gets sent to it.
 
+- **Photos.** each print keeps a small picture (`job-photos/`): the MakerWorld listing's photo, else the one inside the 3MF, else the model drawn in its colour. Print now shows it.
+
+- **Asking for a colour.** people can ask for a colour that isn't in the AMS (3 open at a time). You get a notification and answer on Print now; they see the answer on their page.
+
 ## Connect the printer (once)
 
 1. On the A1 Mini: **Settings > LAN Only Mode** on, then **Developer Mode** on.

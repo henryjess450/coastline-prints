@@ -44,10 +44,20 @@ export async function savePageAction(id: string | null, input: PageInput): Promi
   return { ok: true };
 }
 
+/** Answers a colour someone asked for: it's in the AMS, or not this time. */
+export async function answerColourAction(id: string, loaded: boolean): Promise<Result> {
+  await requireAdmin();
+  const r = await db.colourRequest.updateMany({ where: { id, status: "OPEN" }, data: { status: loaded ? "DONE" : "NO" } });
+  revalidatePath("/admin/print-now");
+  revalidatePath("/admin");
+  return r.count ? { ok: true } : { ok: false, error: "They took that one back, or it's already answered." };
+}
+
 /** Removes a page and takes its waiting prints out of the line. What it printed stays in the filament log. */
 export async function deletePageAction(id: string): Promise<Result> {
   await requireAdmin();
   for (const j of await db.machineJob.findMany({ where: { pageId: id, status: { in: ["READY", "WAITING"] } }, select: { id: true } })) await declineJob(j.id);
+  await db.colourRequest.deleteMany({ where: { pageId: id } });
   await db.printPage.deleteMany({ where: { id } });
   revalidatePath(PATH);
   return { ok: true };

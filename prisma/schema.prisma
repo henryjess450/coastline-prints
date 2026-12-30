@@ -834,6 +834,8 @@ model MachineJob {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  /// Storage key of a picture of what it is (job-photo.ts).
+  photoKey    String?
   /// The print page it came from (source "page").
   pageId      String?
 
@@ -858,6 +860,21 @@ model PrintPage {
   maxPerMonth Int?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+/// A colour someone with a print page would like in the AMS (pages/colours.ts).
+model ColourRequest {
+  id        String   @id @default(cuid())
+  pageId    String
+  /// "Dark Blue PLA", or whatever they typed (then there's no hex).
+  name      String
+  hex       String?
+  /// OPEN, DONE (it's loaded), NO, or GONE (they took it back).
+  status    String   @default("OPEN")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([pageId, status])
 }
 
 /// A phone or computer that gets the admin app's notifications.

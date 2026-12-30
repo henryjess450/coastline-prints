@@ -56,3 +56,12 @@
 .matchSpools { display: flex; gap: 8px; }
 .mini { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--card); box-shadow: 0 0 0 1px #57436f; }
 .mini[aria-checked="true"] { box-shadow: 0 0 0 3px var(--p); }
+.ask { display: grid; gap: 10px; justify-items: start; margin-top: 12px; }
+.ask form { width: 100%; }
+.asked { display: flex; align-items: center; gap: 12px; width: 100%; }
+.asked i { width: 32px; height: 32px; border-radius: 50%; border: 1px solid #57436f; flex: none; }
+.asked span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.asked :is(b, small) { display: block; }
+.asked b { font-weight: 600; }
+.asked small { color: var(--dim); font-size: 13px; }
+.askColours { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }

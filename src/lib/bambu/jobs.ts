@@ -15,6 +15,9 @@ import { isIdle, printerLive, removeFromPrinter, startOnPrinter, uploadToPrinter
 import { readSliced, type SlicedPlate } from "./sliced";
 import { sliceItem, SlicerNotSetUp } from "./slice";
 import { forgetPlateOk, plateOk, savePlateOk } from "./plate-ok";
+import { getEffectiveConfig } from "@/lib/config/effective";
+import { parseModel } from "@/lib/model/parse";
+import { pictureIn, saveJobPhoto } from "./job-photo";
 import { livePercent } from "./filament-log";
 import { checkWindow, clockLabel, whenLabel } from "./window";
 import { pushOwner } from "@/lib/notify/push";
@@ -61,7 +64,9 @@ export async function createUploadJob(printerId: string, fileName: string, bytes
   const title = fileName.replace(/\.gcode\.3mf$|\.3mf$/i, "").slice(0, 60) || "Print";
   readSliced(bytes); // throws a friendly error before anything is saved
   const job = await db.machineJob.create({ data: { printerId, title, source: "upload", status: "READY" } });
-  return db.machineJob.update({ where: { id: job.id }, data: await attachFile(job.id, bytes) });
+  const saved = await db.machineJob.update({ where: { id: job.id }, data: await attachFile(job.id, bytes) });
+  await saveJobPhoto(job.id, { pictures: [pictureIn(bytes, saved.plate)] });
+  return saved;
 }
 
 /** A sliced file for a job that couldn't be sliced here (or to replace the one it has). */
@@ -122,6 +127,9 @@ export async function prepareOrderJobs(opts: { orderItemId?: string; orderId?: s
     try {
       if (!item.upload || item.upload.fileDeletedAt) throw new SlicerNotSetUp("The customer's file is gone from storage.");
       const model = await getStorage().get(item.upload.storageKey);
+      const color = (await getEffectiveConfig()).materials.find((m) => m.id === item.material)?.colors.find((c) => c.id === item.colorId)?.hex ?? null;
+      const picture = pictureIn(model);
+      await saveJobPhoto(job.id, { pictures: [picture], model: picture ? undefined : { positions: parseModel(model).positions, color } });
       const sliced = await sliceItem(model, item);
       await db.machineJob.update({ where: { id: job.id }, data: { ...(await attachFile(job.id, sliced)), status: "ASK" } });
     } catch (err) {

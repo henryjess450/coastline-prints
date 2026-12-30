@@ -10,7 +10,7 @@ import { fetchPublic, LinkError, checkUrl, type Fetched } from "./fetch";
  */
 
 type Get = typeof fetchPublic;
-export type ModelFile = { name: string; bytes: Uint8Array };
+export type ModelFile = { name: string; bytes: Uint8Array; /** The listing's photo. */ photo?: Uint8Array | null };
 
 const MW = "https://api.bambulab.com/v1/design-service";
 
@@ -54,15 +54,16 @@ async function profileFile(instance: number, token: string, get: Get) {
 async function fromMakerworld(ids: { design: string; profile: string | null }, token: string | null, get: Get, onPart?: (part: number) => void): Promise<ModelFile> {
   if (!token) throw new LinkError("MakerWorld isn't connected yet. Ask Henry to add his login in Admin > Print pages, or download the 3MF yourself and drop it here.");
   const r = await get(`${MW}/design/${ids.design}`, { maxBytes: 20_000_000, timeoutMs: 20_000 });
-  const d = r.status === 200 ? (jsonOf(r) as (Parameters<typeof pickInstance>[0] & { title?: string }) | null) : null;
+  const d = r.status === 200 ? (jsonOf(r) as (Parameters<typeof pickInstance>[0] & { title?: string; coverUrl?: string }) | null) : null;
   if (!d) throw new LinkError("MakerWorld couldn't find that model.");
   const inst = pickInstance(d, ids.profile);
   if (!inst) throw new LinkError("That model has no print profile to download. Download its STL yourself and drop it here.");
   const file = await profileFile(inst.id, token, get);
   onPart?.(0);
+  const cover = d.coverUrl ? get(d.coverUrl, { maxBytes: 15_000_000, timeoutMs: 15_000 }).then((c) => (c.status === 200 ? c.body : null), () => null) : null;
   const got = await get(file.url, { onPart });
   if (got.status !== 200) throw new LinkError("MakerWorld's file link didn't work. Try again.");
-  return { name: `${d.title || file.name || "MakerWorld model"}.3mf`, bytes: got.body };
+  return { name: `${d.title || file.name || "MakerWorld model"}.3mf`, bytes: got.body, photo: await cover };
 }
 
 /** Is this token still good? Used when you save it. */

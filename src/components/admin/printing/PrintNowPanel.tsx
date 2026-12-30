@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { controlAction, declineAction, goAction, prepareNowAction, saveEmptyPlateAction, scheduleAction, setSlotsAction, savePlateAreaAction, setServiceAction } from "@/app/admin/print-actions";
+import { answerColourAction } from "@/app/admin/page-actions";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/cn";
@@ -14,6 +15,8 @@ import { CameraImage, JobStarter, type Filament, type Slot } from "./JobStarter"
 export type JobRow = {
   id: string;
   title: string;
+  /** A picture of what it is. */
+  photo: string | null;
   source: string;
   status: string;
   error: string | null;
@@ -60,6 +63,8 @@ export function PrintNowPanel(p: {
   unprepared: { id: string; label: string }[];
   palette: Palette;
   filament: FilamentMonth[];
+  /** Colours people with a print page asked for. */
+  asked: { id: string; who: string; name: string; hex: string | null }[];
 }) {
   const router = useRouter();
   const [live, setLive] = useState<Live | null>(null);
@@ -116,6 +121,29 @@ export function PrintNowPanel(p: {
       </header>
       {msg && <p className={cn("text-sm", msg.ok ? "text-success" : "text-danger")}>{msg.text}</p>}
 
+      {p.asked.length > 0 && (
+        <Card className="p-5">
+          <h2 className="font-display text-lg font-bold">Colours people asked for</h2>
+          <ul className="mt-2 divide-y divide-line">
+            {p.asked.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
+                <span className="size-8 shrink-0 rounded-full border border-line bg-elev" style={a.hex ? { background: a.hex } : undefined} />
+                <span className="min-w-32 flex-1 break-words">
+                  <span className="block font-medium">{a.name}</span>
+                  <span className="block text-sm text-muted">{a.who}</span>
+                </span>
+                <Button size="sm" disabled={pending} onClick={() => act(() => answerColourAction(a.id, true), `${a.who} will see that ${a.name} is in the AMS.`)}>
+                  It&apos;s in the AMS
+                </Button>
+                <Button size="sm" variant="secondary" disabled={pending} onClick={() => act(() => answerColourAction(a.id, false), `${a.who} will see that it's not this time.`)}>
+                  Not this time
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       {/* Machines in and out of service */}
       <Card className="p-5">
         <h2 className="font-display text-lg font-bold">Machines</h2>
@@ -145,7 +173,8 @@ export function PrintNowPanel(p: {
             {live?.error && <p className="text-sm text-danger">{live.error}</p>}
             {live?.online && ["RUNNING", "PAUSE", "PREPARE"].includes(live.state) && (
               <div>
-                <div className="flex justify-between text-sm">
+                <JobPhoto src={p.jobs.find((j) => j.status === "PRINTING")?.photo ?? null} className="mb-3 aspect-[4/3] w-full rounded-xl" />
+                <div className="flex justify-between gap-3 text-sm">
                   <span className="truncate">{live.job}</span>
                   <span className="font-mono">
                     {live.percent}% · {timeLeft(live.remainingMin)} left
@@ -272,8 +301,9 @@ function timeLeft(min: number) {
 function JobHeader({ j, small }: { j: JobRow; small?: boolean }) {
   const s = STATUS[j.status] ?? { label: j.status, tone: "text-muted" };
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <div className="min-w-0">
+    <div className="flex items-center gap-3">
+      <JobPhoto src={j.photo} className={small ? "size-11 rounded-lg" : "size-20 rounded-xl"} />
+      <div className="min-w-0 flex-1">
         <div className={cn("truncate font-medium", !small && "text-lg")}>{j.title}</div>
         <div className="text-xs text-muted">
           {j.source === "upload" ? "Your file" : j.source === "page" ? "Print page" : "Order"}
@@ -282,9 +312,17 @@ function JobHeader({ j, small }: { j: JobRow; small?: boolean }) {
           {j.startAfter && j.status === "WAITING" && ` · starts ${new Date(j.startAfter).toLocaleString("en-CA", { timeZone: "America/Vancouver", weekday: "short", hour: "numeric", minute: "2-digit" })}`}
         </div>
       </div>
-      <span className={cn("text-sm font-medium", s.tone)}>{s.label}</span>
+      <span className={cn("shrink-0 text-sm font-medium", s.tone)}>{s.label}</span>
     </div>
   );
+}
+
+/** The listing's photo, or the model drawn. Nothing if there isn't one. */
+export function JobPhoto({ src, className }: { src: string | null; className?: string }) {
+  const [bad, setBad] = useState<string | null>(null);
+  if (!src || bad === src) return null;
+  // eslint-disable-next-line @next/next/no-img-element -- private, already small
+  return <img src={src} alt="" loading="lazy" onError={() => setBad(src)} className={cn("shrink-0 border border-line bg-elev object-cover", className)} />;
 }
 
 function ServiceRow({ printer, pending, onSave }: { printer: { id: string; name: string; out: { reason: string; backOn: string | null } | null }; pending: boolean; onSave: (o: { reason: string; backOn: string | null } | null) => void }) {

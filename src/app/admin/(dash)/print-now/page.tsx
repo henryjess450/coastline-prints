@@ -9,10 +9,17 @@ import { slicerReady } from "@/lib/bambu/slice";
 import { durationLabel } from "@/lib/bambu/window";
 import { getEffectiveConfig } from "@/lib/config/effective";
 import { db } from "@/lib/db";
+import { shopImageUrl } from "@/lib/shop/types";
+import { openColourRequests } from "@/lib/pages/colours";
 import { getPrinterService } from "@/lib/printers/service";
 
 export const metadata = { title: "Print now" };
 
+/** A LightLab product's first listing photo. */
+const productPhoto = (images?: string) => {
+  const key = images ? (JSON.parse(images) as string[])[0] : undefined;
+  return key ? shopImageUrl(key) : null;
+};
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000);
 export const dynamic = "force-dynamic";
 
@@ -20,7 +27,7 @@ export const dynamic = "force-dynamic";
 export default async function PrintNowPage() {
   await requireAdmin();
   const printerId = onDemand.printerId;
-  const [cfg, service, plate, jobs, waitingItems, filament] = await Promise.all([
+  const [cfg, service, plate, jobs, waitingItems, filament, asked] = await Promise.all([
     getEffectiveConfig(),
     getPrinterService(),
     getPlateRef(printerId),
@@ -32,9 +39,10 @@ export default async function PrintNowPage() {
       take: 20,
     }),
     filamentByMonth(3),
+    openColourRequests(),
   ]);
   const colourOf = (material: string, colorId: string) => cfg.materials.find((m) => m.id === material)?.colors.find((c) => c.id === colorId)?.hex ?? "#888888";
-  const items = await db.orderItem.findMany({ where: { id: { in: jobs.map((j) => j.orderItemId).filter((x): x is string => !!x) } } });
+  const items = await db.orderItem.findMany({ where: { id: { in: jobs.map((j) => j.orderItemId).filter((x): x is string => !!x) } }, include: { product: { select: { images: true } } } });
   const jobbed = new Set((await db.machineJob.findMany({ where: { orderItemId: { in: waitingItems.map((i) => i.id) }, status: { notIn: ["CANCELLED", "FAILED"] } }, select: { orderItemId: true } })).map((j) => j.orderItemId));
 
   const rows: JobRow[] = jobs.map((j) => {
@@ -42,6 +50,7 @@ export default async function PrintNowPage() {
     return {
       id: j.id,
       title: j.title,
+      photo: j.photoKey ? `/api/admin/printing/photo?job=${j.id}` : productPhoto(it?.product?.images),
       source: j.source,
       status: j.status,
       error: j.error,
@@ -67,6 +76,7 @@ export default async function PrintNowPage() {
       fleet={printers.map((p) => ({ id: p.id, name: p.name, out: service[p.id] ?? null }))}
       jobs={rows}
       filament={filament}
+      asked={asked}
       palette={[
         ...cfg.materials.map((m) => ({ type: m.id as string, colors: m.colors.filter((c) => c.available).map((c) => ({ name: c.name, hex: c.hex })) })),
         ...["TPU", "ABS", "ASA"].filter((t) => !cfg.materials.some((m) => m.id === t)).map((type) => ({ type, colors: [] })),

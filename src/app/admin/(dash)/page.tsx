@@ -24,10 +24,11 @@ export const metadata = { title: "Today" };
 export default async function TodayPage() {
   const { now, weekAgo } = adminClock();
   const [plateClear, pushKey] = await Promise.all([plateOk(onDemand.printerId), pushPublicKey()]);
-  const [cards, etransfers, failedEmails, week] = await Promise.all([
+  const [cards, etransfers, failedEmails, colours, week] = await Promise.all([
     adminCards({ status: { not: "PICKED_UP" } }),
     db.etransferDeposit.count({ where: { status: "REVIEW" } }),
     db.outboxJob.count({ where: { status: "FAILED" } }),
+    db.colourRequest.count({ where: { status: "OPEN" } }),
     db.order.aggregate({ where: { createdAt: { gte: weekAgo } }, _count: true, _sum: { totalCents: true, giftCardCents: true, shippingCents: true } }),
   ]);
   const of = (status: string, ship?: boolean) => cards.filter((c) => c.status === status && (ship == null || (c.fulfillment === "SHIP") === ship));
@@ -38,7 +39,7 @@ export default async function TodayPage() {
   const fresh = of("PAID");
   const queued = of("QUEUED");
   const printing = of("PRINTING");
-  const todo = handover.length + toShip.length + cleanup.length + fresh.length + queued.length + etransfers + failedEmails;
+  const todo = handover.length + toShip.length + cleanup.length + fresh.length + queued.length + etransfers + failedEmails + colours;
 
   const hour = Number(new Intl.DateTimeFormat("en-CA", { hour: "numeric", hourCycle: "h23", timeZone: pickup.timeZone }).format(now));
   const hello = hour < 12 ? "Good morning!" : hour < 18 ? "Good afternoon!" : "Good evening!";
@@ -69,11 +70,16 @@ export default async function TodayPage() {
             <Notifications publicKey={pushKey} compact />
           </div>
           <SeaSection id="todo" label="Needs you" title={todo ? "Your to-do list" : "Nothing to do"} intro={todo ? "Most urgent first. Tap the button on a card to move it along." : undefined}>
-            {(etransfers > 0 || failedEmails > 0) && (
+            {(etransfers > 0 || failedEmails > 0 || colours > 0) && (
               <div className="mb-10 flex flex-wrap gap-3">
                 {etransfers > 0 && (
                   <Link href="/admin/etransfers" className="rounded-full bg-warning/20 px-4 py-2 text-sm font-semibold text-warning hover:bg-warning/30">
                     {etransfers === 1 ? "1 e-Transfer needs a look" : `${etransfers} e-Transfers need a look`} →
+                  </Link>
+                )}
+                {colours > 0 && (
+                  <Link href="/admin/print-now" className="rounded-full bg-warning/20 px-4 py-2 text-sm font-semibold text-warning hover:bg-warning/30">
+                    {colours === 1 ? "1 colour asked for" : `${colours} colours asked for`} →
                   </Link>
                 )}
                 {failedEmails > 0 && (

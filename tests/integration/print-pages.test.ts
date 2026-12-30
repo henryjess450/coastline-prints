@@ -50,6 +50,12 @@ const cancelRoute = await import("@/app/api/for/[slug]/cancel/route");
 
 const { recolour } = await import("@/lib/model/recolour");
 const { parse3mf } = await import("@/lib/model/threemf");
+const sharp = (await import("sharp")).default;
+const { getStorage } = await import("@/lib/storage");
+const { pictureIn } = await import("@/lib/bambu/job-photo");
+const jobPhotoRoute = await import("@/app/api/admin/printing/photo/route");
+const colourRoute = await import("@/app/api/for/[slug]/colour/route");
+const { openColourRequests } = await import("@/lib/pages/colours");
 const emailRoute = await import("@/app/api/for/[slug]/email/route");
 const watchRoute = await import("@/app/api/watch/[token]/route");
 const photoRoute = await import("@/app/api/watch/[token]/photo/route");
@@ -274,6 +280,86 @@ describe("printing", () => {
     expect(await prepare(page, zip, opts)).toEqual({ choose: "file", options: ["a/head.stl", "a/tail.stl"] });
     expect(await prepare(page, zip, { ...opts, pick: "a/tail.stl" })).toHaveProperty("jobId");
     await expect(prepare(page, { name: "big.stl", bytes: cube(350) }, opts)).rejects.toThrow(/50%/);
+  });
+});
+
+describe("asking for a colour", () => {
+  const ask = async (body: unknown, login = true) => colourRoute.POST(new Request("http://x", { method: "POST", headers: login ? { cookie: `${auth.pageCookie(page)}=${auth.pageSession(page)}` } : {}, body: JSON.stringify(body) }), { params: Promise.resolve({ slug: page.slug }) });
+  beforeEach(async () => {
+    await db.colourRequest.deleteMany();
+    await auth.setPagePassword(page.id, "a good password");
+    page = (await auth.openPage(page.slug))!;
+  });
+
+  it("offers the shop's colours that aren't loaded, tells you, and shows your answer", async () => {
+    const before = (await pageStatus(page)).ask;
+    expect(before.choices.map((c) => c.id)).toContain("PLA:dark-blue");
+    expect(before.choices.map((c) => c.id)).not.toContain("PLA:purple"); // in the AMS
+    await db.pushDevice.create({ data: { endpoint: "https://push.example/colour", p256dh: "x", auth: "x", label: "Test" } });
+    expect((await ask({ colour: "PLA:dark-blue" })).status).toBe(200);
+    const sent = await db.outboxJob.findFirst({ where: { dedupeKey: { startsWith: "colour:" } } });
+    expect(sent?.payload).toContain("Dark Blue PLA");
+    await db.pushDevice.deleteMany();
+    await db.outboxJob.deleteMany();
+    const [r] = await openColourRequests();
+    expect(r).toMatchObject({ who: page.name, name: "Dark Blue PLA", hex: "#1f3b8f" });
+    await db.colourRequest.update({ where: { id: r.id }, data: { status: "DONE" } });
+    expect((await pageStatus(page)).ask.asked).toMatchObject([{ name: "Dark Blue PLA", status: "DONE" }]);
+  });
+
+  it("takes typed ones, three at a time, once each, and they can be taken back", async () => {
+    expect((await ask({ other: "  glow   in the <dark> " })).status).toBe(200);
+    expect((await openColourRequests())[0]).toMatchObject({ name: "glow in the dark", hex: null });
+    expect((await ask({ other: "Glow in the dark" })).status).toBe(400);
+    expect((await ask({ other: " " })).status).toBe(400);
+    expect((await ask({ colour: "PLA:nope" })).status).toBe(400);
+    await ask({ colour: "PLA:orange" });
+    await ask({ colour: "PLA:green" });
+    expect((await ask({ colour: "PLA:peach" })).status).toBe(400);
+    await ask({ takeBack: (await openColourRequests())[0].id });
+    expect((await ask({ colour: "PLA:peach" })).status).toBe(200);
+  });
+
+  it("needs their login", async () => {
+    expect((await ask({ colour: "PLA:orange" }, false)).status).toBe(401);
+    expect(await openColourRequests()).toEqual([]);
+  });
+});
+
+describe("a photo of what it is", () => {
+  const photoOf = async (id: string) => {
+    await vi.waitFor(async () => expect((await job(id)).photoKey).toBeTruthy());
+    const bytes = await getStorage().get((await job(id)).photoKey!);
+    const { data, info } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+    const at = (x: number, y: number) => [...data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)];
+    return { info, corner: at(2, 2), middle: at(info.width >> 1, info.height >> 1) };
+  };
+  const solid = (r: number, g: number, b: number, width: number) => sharp({ create: { width, height: 300, channels: 3, background: { r, g, b } } }).png().toBuffer();
+  const add = async (file: Parameters<typeof prepare>[1]) => {
+    const r = await prepare(page, file, opts);
+    if (!("jobId" in r)) throw new Error("no job");
+    return photoOf(r.jobId);
+  };
+
+  it("is the listing's photo, shrunk; a broken one doesn't stop anything", async () => {
+    const p = await add({ name: "dragon.stl", bytes: cube(20), photo: new Uint8Array(await solid(250, 10, 10, 1200)) });
+    expect(p.info).toMatchObject({ format: "raw", width: 480 });
+    expect(p.middle[0]).toBeGreaterThan(230);
+    const q = await add({ name: "cat.stl", bytes: cube(20), photo: strToU8("<html>not a photo</html>") });
+    expect(q.info.width).toBe(480); // drawn instead
+  });
+
+  it("is the one inside the 3MF, or the model drawn in the spool's colour", async () => {
+    const z = { "Metadata/plate_1.png": new Uint8Array(await solid(10, 200, 10, 300)), "Metadata/plate_2.png": new Uint8Array(await solid(10, 10, 200, 300)) };
+    expect(pictureIn(zipSync(z), 2)).toEqual(z["Metadata/plate_2.png"]);
+    expect(pictureIn(cube(5))).toBeNull();
+    const p = await add({ name: "dragon.stl", bytes: cube(20) });
+    expect(p.corner[0]).toBeGreaterThan(225); // plain background
+    expect(p.middle[2]).toBeGreaterThan(p.middle[1] + 20); // purple
+  });
+
+  it("is only for the admin", async () => {
+    expect((await jobPhotoRoute.GET(new Request("http://x/api/admin/printing/photo?job=1"))).status).toBe(401);
   });
 });
 

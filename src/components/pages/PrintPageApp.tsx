@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import { colorDistance } from "@/lib/model/colors";
 import type { FileColour, PageStatus } from "@/lib/pages/prints";
 import type { RunView } from "@/lib/pages/runs";
+import { AskColour } from "./AskColour";
 import { PrintLoader } from "./PrintLoader";
 import { PrintWatch } from "./PrintWatch";
 import s from "./print-page.module.css";
@@ -178,6 +179,17 @@ function Printer({ name }: { name: string }) {
       ? "Checking the printer…"
       : { offline: "The printer is off right now.", out: "The printer is out of service right now.", free: "The printer is free.", busy: `The printer is busy${st.remainingMin ? ` for about ${mins(st.remainingMin)}` : ""}. You can still line one up.` }[st.printer];
 
+  const ask = st && (
+    <AskColour
+      ask={st.ask}
+      send={async (body) => {
+        const r = await post(`${api}/colour`, body);
+        if (!r.error) await load();
+        return r.error;
+      }}
+    />
+  );
+
   return (
     <div className={s.wrap}>
       {loading && (
@@ -218,9 +230,12 @@ function Printer({ name }: { name: string }) {
               </button>
             ))}
           </div>
+          {ask}
           <NewPrint slot={picked} slots={st.slots} over={st.usage.over} begin={begin} onAdded={load} />
         </>
       )}
+
+      {!!st && !st.slots.length && ask}
 
       {!!st?.jobs.length && (
         <>

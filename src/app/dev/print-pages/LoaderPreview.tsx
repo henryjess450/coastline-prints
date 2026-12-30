@@ -1,4 +1,6 @@
 "use client";
+import { materials } from "@config/materials";
+import { AskColour } from "@/components/pages/AskColour";
 import { useEffect, useState } from "react";
 import { BenchyScene, PrintLoader } from "@/components/pages/PrintLoader";
 import { MatchColours } from "@/components/pages/PrintPageApp";
@@ -57,6 +59,27 @@ const spool = (index: number, name: string, color: string, material: "PLA" | "PE
 const SPOOLS = [spool(0, "Black", "#161616"), spool(1, "White", "#FFFFFF"), spool(2, "Red", "#D02020"), spool(3, "Purple", "#7B3FB8")];
 
 /** DEV: /dev/print-pages?match shows matching a model's colours to the spools. */
+/** Asking for a colour, answered on the spot. */
+export function AskPreview() {
+  const [asked, setAsked] = useState<{ id: string; name: string; hex: string | null; status: "OPEN" | "DONE" | "NO" }[]>([{ id: "1", name: "Orange PLA", hex: "#f2771a", status: "DONE" }]);
+  const choices = materials.filter((m) => m.id !== "PLA-CF").flatMap((m) => m.colors.map((c) => ({ id: `${m.id}:${c.id}`, name: `${c.name} ${m.id}`, hex: c.hex })));
+  return (
+    <div className={p.shell}>
+      <div className={p.wrap}>
+        <h2>Pick a colour</h2>
+        <AskColour
+          ask={{ asked, choices }}
+          send={async (b) => {
+            const c = choices.find((x) => x.id === b.colour);
+            setAsked((was) => (b.takeBack ? was.filter((x) => x.id !== b.takeBack) : [{ id: String(Date.now()), name: c?.name ?? b.other ?? "", hex: c?.hex ?? null, status: "OPEN" }, ...was]));
+            return undefined;
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function MatchPreview() {
   const [said, setSaid] = useState("");
   return (

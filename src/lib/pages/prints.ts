@@ -5,6 +5,7 @@ import { onDemand, printers, SAFETY_MARGIN_MM } from "@config/printers";
 import { logError } from "@/lib/api";
 import type { PrintPage } from "@/generated/prisma/client";
 import { approveJob, attachFile, declineJob, pageWho, printerFileName, type JobFilament } from "@/lib/bambu/jobs";
+import { pictureIn, saveJobPhoto } from "@/lib/bambu/job-photo";
 import { isIdle, printerLive, sentSoFar } from "@/lib/bambu/printer";
 import { placedStl, sliceColours, sliceItem, slicerReady } from "@/lib/bambu/slice";
 import { durationLabel, whenLabel } from "@/lib/bambu/window";
@@ -16,6 +17,7 @@ import { parseStl } from "@/lib/stl/parse";
 import { isOutOfService } from "@/lib/printers/service";
 import { usableVolume } from "@/lib/printers/fit";
 import { watchToken } from "./auth";
+import { askableColours, askedColours } from "./colours";
 import { overLimit, usage, withTurn } from "./limits";
 import type { ModelFile } from "./links";
 import type { Report } from "./runs";
@@ -153,6 +155,7 @@ export async function prepare(page: PrintPage, file: ModelFile, o: PrepareOpts, 
   const make = match && match.spools.length > 1
     ? ((model) => () => sliceColours(model, match.spools.map((s) => ({ material: s.material, color: s.color })), { quality: "standard", supports }, (part) => report("slice", part)))(recolour(project!.parts, match.to, scale, clean(chosen.name) || "print"))
     : ((stl) => () => sliceItem(stl, { ...same, scaleX: 1, scaleY: 1, scaleZ: 1, fileName: title, quantity: 1, material: one.material, quality: "standard", supports }, (part) => report("slice", part)))(placedStl(positions, same));
+  void saveJobPhoto(job.id, { pictures: [file.photo, pictureIn(chosen.bytes, o.plate)], model: { positions, color: one.color } });
   report("slice", 0);
   void (async () => {
     try {
@@ -288,22 +291,25 @@ export type PageStatus = Awaited<ReturnType<typeof pageStatus>>;
 export async function pageStatus(page: PrintPage) {
   // A restart mid-slice leaves a job behind.
   await db.machineJob.updateMany({ where: { pageId: page.id, status: "PREPARING", createdAt: { lt: new Date(Date.now() - STUCK_MS) } }, data: { status: "FAILED", error: "Slicing took too long. Try again." } });
-  const [live, out, used, over, jobs] = await Promise.all([
+  const [live, out, used, over, asked, jobs] = await Promise.all([
     printerLive(PRINTER),
     isOutOfService(PRINTER),
     usage(page),
     overLimit(page),
+    askedColours(page.id),
     db.machineJob.findMany({ where: { pageId: page.id, OR: [{ status: { in: OPEN } }, { status: { in: ["DONE", "FAILED", "CANCELLED"] }, updatedAt: { gte: new Date(Date.now() - 3 * 86_400_000) } }] }, orderBy: { createdAt: "desc" }, take: 12 }),
   ]);
   const busy = live.online && !isIdle(live);
   const { months, ...counts } = used;
+  const slots = live.online ? live.slots.map((s) => ({ index: s.index, label: s.label, empty: s.empty, color: s.color, type: s.type, name: s.empty ? "Empty" : s.color ? colourName(s.color, s.type) : s.name, remain: s.remain, usable: !s.empty && !!materialOf(s.type), material: materialOf(s.type) })) : [];
   return {
+    ask: { asked, choices: await askableColours(slots) },
     usage: { ...counts, over, spools: months[0]?.rows ?? [] },
     canEmail: !!page.email,
     printer: !live.online ? ("offline" as const) : out ? ("out" as const) : busy ? ("busy" as const) : ("free" as const),
     // Not whose print it is or what: that could be a customer's.
     remainingMin: busy ? live.remainingMin : null,
-    slots: live.online ? live.slots.map((s) => ({ index: s.index, label: s.label, empty: s.empty, color: s.color, type: s.type, name: s.empty ? "Empty" : s.color ? colourName(s.color, s.type) : s.name, remain: s.remain, usable: !s.empty && !!materialOf(s.type), material: materialOf(s.type) })) : [],
+    slots,
     jobs: jobs.map((j) => {
       const printing = j.status === "PRINTING";
       const later = j.startAfter && j.startAfter > new Date() ? whenLabel(j.startAfter) : null;
