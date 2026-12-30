@@ -60,7 +60,7 @@ const emailRoute = await import("@/app/api/for/[slug]/email/route");
 const watchRoute = await import("@/app/api/watch/[token]/route");
 const photoRoute = await import("@/app/api/watch/[token]/photo/route");
 const { emailWatch } = await import("@/lib/pages/watch");
-const { buildWatchEmail } = await import("@/lib/pages/watch-email");
+const { buildColourInEmail, buildWatchEmail } = await import("@/lib/pages/watch-email");
 
 const cube = (mm: number) => {
   const p = [[0, 0, 0], [mm, 0, 0], [0, mm, 0], [0, 0, mm]];
@@ -262,6 +262,10 @@ describe("printing", () => {
     const next = await make();
     await printIt(page, next, 1, PURPLE);
     expect((await job(next)).status).toBe("WAITING");
+    // 30 minutes left on the first, 10 to clear it, then its own 10 and 10 to warm up.
+    fake.idle = false;
+    expect((await pageStatus(page)).jobs.find((j) => j.id === next)?.doneAround).toBe("1:00 pm");
+    fake.idle = true;
     expect(await mails(next)).toBe(0);
     await db.machineJob.update({ where: { id: now }, data: { status: "DONE" } });
     vi.setSystemTime(new Date("2026-12-30T20:30:00Z"));
@@ -344,6 +348,14 @@ describe("asking for a colour", () => {
     expect((await openColourRequests()).map((r) => r.name)).toEqual(["Orange PLA"]);
     expect((await pageStatus(page)).ask.asked).toMatchObject([{ name: "Orange PLA", status: "OPEN" }]);
     fake.slots = before;
+    // And they hear about it, once.
+    const done = (await db.colourRequest.findFirst({ where: { status: "DONE" } }))!;
+    expect(await db.outboxJob.count({ where: { dedupeKey: `colour-in:${done.id}` } })).toBe(1);
+    expect(await buildColourInEmail(done.id)).toBeNull(); // no address
+    await db.printPage.update({ where: { id: page.id }, data: { email: "sam@example.com" } });
+    const mail = (await buildColourInEmail(done.id))!;
+    expect(mail).toMatchObject({ to: "sam@example.com", subject: "Dark Blue PLA is in the printer" });
+    expect(mail.html).toContain(`/for/${page.slug}`);
   });
 
   it("takes typed ones, three at a time, once each, and they can be taken back", async () => {

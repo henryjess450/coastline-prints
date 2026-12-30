@@ -577,6 +577,7 @@ function JobCard({ job, slot, begin, onChange }: { job: Job; slot: Slot | null; 
         {job.remainingMin ? `, ${mins(job.remainingMin)} left` : ""}
         {facts && ["READY", "WAITING"].includes(job.status) ? ` (${facts})` : ""}
       </p>
+      {job.doneAround && <p>Yours should be done around {job.doneAround}.</p>}
       {job.percent !== null && (
         <div className={s.bar} role="progressbar" aria-label="Printed" aria-valuenow={job.percent} aria-valuemin={0} aria-valuemax={100}>
           <i style={{ width: `${job.percent}%` }} />

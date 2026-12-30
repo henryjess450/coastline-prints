@@ -40,9 +40,9 @@ const want = { type: "PLA", color: "#C0C0C0", name: "Silver LightLab" };
 const fake = async () => ({ ok: true, message: "Saved. (preview)" });
 
 const waiting = [
-  { id: "a", title: "CP-1234 dragon.stl", time: "2 h 10 min", startAfter: null },
-  { id: "b", title: "Luca Arduini: Folding Knife Trainer", time: "3 h 40 min", startAfter: "2026-12-31T15:30:00Z" },
-  { id: "c", title: "Luca Arduini: Hunger games flint striker", time: "55 min", startAfter: "2026-12-31T15:30:00Z" },
+  { id: "a", title: "CP-1234 dragon.stl", time: "2 h 10 min", startAfter: null, soon: { starts: "2:10 pm", done: "4:30 pm" } },
+  { id: "b", title: "Luca Arduini: Folding Knife Trainer", time: "3 h 40 min", startAfter: "2026-12-31T15:30:00Z", soon: { starts: "4:40 pm", done: "8:30 pm" } },
+  { id: "c", title: "Luca Arduini: Hunger games flint striker", time: "55 min", startAfter: "2026-12-31T15:30:00Z", soon: { starts: "Thu 7:30 am", done: "Thu 8:35 am" } },
 ].map((j) => ({ ...j, photo: "/icon.png" }) as JobRow);
 
 function LinePreview() {

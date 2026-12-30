@@ -115,4 +115,19 @@ export const printStartedEmail = defineEmail({
   },
 });
 
-export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail, printStartedEmail];
+export const colourInEmail = defineEmail({
+  key: "colour-in",
+  name: "Their colour is in",
+  group: "Printers",
+  to: "Whoever the print page is for",
+  when: "When a colour they asked for is set on a spool in the AMS, or you press \"It's in the AMS\" on Print now. Goes to the address in Admin > Print pages, once per request.",
+  vars: { name: "Who the page is for", colour: "The colour" },
+  fields: {
+    subject: { label: "Subject", default: "{colour} is in the printer" },
+    heading: { label: "Heading", default: "Your colour is in, {name}!" },
+    body: { label: "Body", default: "You asked for {colour}, and it's loaded and ready to print with. Pick it on your print page.", long: true },
+    button: { label: "Button", default: "Print something" },
+  },
+});
+
+export const printerEmails = [printApprovalEmail, plateBlockedEmail, printProblemEmail, printWatchEmail, printStartedEmail, colourInEmail];

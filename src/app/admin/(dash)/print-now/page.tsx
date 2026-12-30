@@ -4,10 +4,10 @@ import { requireAdmin } from "@/lib/admin/auth";
 import { getPlateRef } from "@/lib/bambu/camera";
 import { filamentByMonth } from "@/lib/bambu/filament-log";
 import { ACTIVE, type JobFilament } from "@/lib/bambu/jobs";
-import { waitingInLine } from "@/lib/bambu/queue";
-import { bambuSettings } from "@/lib/bambu/printer";
+import { queueForecast, waitingInLine } from "@/lib/bambu/queue";
+import { bambuSettings, printerLive } from "@/lib/bambu/printer";
 import { slicerReady } from "@/lib/bambu/slice";
-import { durationLabel } from "@/lib/bambu/window";
+import { durationLabel, whenLabel } from "@/lib/bambu/window";
 import { getEffectiveConfig } from "@/lib/config/effective";
 import { db } from "@/lib/db";
 import { shopImageUrl } from "@/lib/shop/types";
@@ -47,6 +47,7 @@ export default async function PrintNowPage() {
   const items = await db.orderItem.findMany({ where: { id: { in: jobs.map((j) => j.orderItemId).filter((x): x is string => !!x) } }, include: { product: { select: { images: true } } } });
   const jobbed = new Set((await db.machineJob.findMany({ where: { orderItemId: { in: waitingItems.map((i) => i.id) }, status: { notIn: ["CANCELLED", "FAILED"] } }, select: { orderItemId: true } })).map((j) => j.orderItemId));
 
+  const soon = line.length && !service[printerId] ? await queueForecast(printerId, await printerLive(printerId), line) : null;
   // Printing first, then what needs you, then the line in the order it goes.
   const place = (j: (typeof jobs)[number]) => (["PRINTING", "STARTING"].includes(j.status) ? -2 : j.status === "WAITING" ? line.findIndex((l) => l.id === j.id) : -1);
   jobs.sort((a, b) => place(a) - place(b));
@@ -66,6 +67,7 @@ export default async function PrintNowPage() {
       want: it ? { type: it.material, color: colourOf(it.material, it.colorId), name: `${it.colorName} ${it.material}` } : null,
       anyTime: j.anyTime,
       startAfter: j.startAfter?.toISOString() ?? null,
+      soon: soon?.has(j.id) ? { starts: whenLabel(soon.get(j.id)!.startsAt), done: whenLabel(soon.get(j.id)!.doneAt) } : null,
       amsMapping: j.amsMapping ? (JSON.parse(j.amsMapping) as number[]) : null,
       at: (j.startedAt ?? j.createdAt).toISOString(),
     };

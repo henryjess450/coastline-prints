@@ -1,6 +1,6 @@
 import "server-only";
 import { renderApprovalEmail, renderPlateBlockedEmail, renderPrintProblemEmail, type ProblemKind } from "@/lib/bambu/approval-email";
-import { renderWatchEmail } from "@/lib/pages/watch-email";
+import { renderColourInEmail, renderWatchEmail } from "@/lib/pages/watch-email";
 import type { EmailPreviews } from "./types";
 
 const slots = [
@@ -20,6 +20,7 @@ const PROBLEM: Record<ProblemKind, string> = {
 export const printerPreviews: EmailPreviews = {
   "print-watch": () => renderWatchEmail({ to: "sam@example.com", name: "Sam", title: "Articulated Dragon", url: "https://example.com/watch/sample" }),
   "print-started": () => renderWatchEmail({ to: "sam@example.com", name: "Sam", title: "Articulated Dragon", url: "https://example.com/watch/sample", started: true }),
+  "colour-in": () => renderColourInEmail({ to: "sam@example.com", name: "Sam", colour: "Dark Blue PLA", url: "https://example.com/for/sam" }),
   "print-problem": (v) => {
     const kind = (v && v in PROBLEM ? v : "failed") as ProblemKind;
     return renderPrintProblemEmail({ title: "CP-2611-SAMP dragon-planter.stl", printerId: "a1-mini", kind, detail: PROBLEM[kind], percent: 43 });

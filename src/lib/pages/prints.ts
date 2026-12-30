@@ -8,6 +8,7 @@ import { approveJob, attachFile, declineJob, pageWho, printerFileName, type JobF
 import { pictureIn, saveJobPhoto } from "@/lib/bambu/job-photo";
 import { isIdle, printerLive, sentSoFar } from "@/lib/bambu/printer";
 import { placedStl, sliceColours, sliceItem, slicerReady } from "@/lib/bambu/slice";
+import { queueForecast, type Forecast } from "@/lib/bambu/queue";
 import { durationLabel, whenLabel } from "@/lib/bambu/window";
 import { pushOwner } from "@/lib/notify/push";
 import { db } from "@/lib/db";
@@ -311,6 +312,7 @@ export async function pageStatus(page: PrintPage) {
   ]);
   const busy = live.online && !isIdle(live);
   const { months, ...counts } = used;
+  const soon = out ? new Map() as Forecast : await queueForecast(PRINTER, live);
   const slots = live.online ? live.slots.map((s) => ({ index: s.index, label: s.label, empty: s.empty, color: s.color, type: s.type, name: s.empty ? "Empty" : s.color ? colourName(s.color, s.type) : s.name, remain: s.remain, usable: !s.empty && !!materialOf(s.type), material: materialOf(s.type) })) : [];
   return {
     ask: { asked, choices: await askableColours(slots) },
@@ -322,7 +324,10 @@ export async function pageStatus(page: PrintPage) {
     slots,
     jobs: jobs.map((j) => {
       const printing = j.status === "PRINTING";
-      const later = j.startAfter && j.startAfter > new Date() ? whenLabel(j.startAfter) : null;
+      const guess = j.status === "WAITING" ? soon.get(j.id) : undefined;
+      // The line can hold it back past its own time.
+      const start = guess && j.startAfter && guess.startsAt > j.startAfter ? guess.startsAt : j.startAfter;
+      const later = start && start > new Date() ? `${start === j.startAfter ? "" : "around "}${whenLabel(start)}` : null;
       const plate = j.status === "WAITING" && !!j.error;
       const text: Record<string, string> = {
         PREPARING: "Slicing…",
@@ -354,6 +359,8 @@ export async function pageStatus(page: PrintPage) {
         matched: j.status === "READY" && slots.length > 1,
         percent: printing ? Math.min(100, Math.max(0, live.percent)) : null,
         remainingMin: printing ? live.remainingMin : null,
+        /** When it should be done, for one that's in line. */
+        doneAround: guess ? whenLabel(guess.doneAt) : null,
       };
     }),
   };

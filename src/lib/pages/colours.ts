@@ -1,6 +1,7 @@
 import "server-only";
 import type { PrintPage } from "@/generated/prisma/client";
 import { getEffectiveConfig } from "@/lib/config/effective";
+import { logError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { pushOwner } from "@/lib/notify/push";
 import { printerLive } from "@/lib/bambu/printer";
@@ -35,8 +36,15 @@ export async function closeLoadedColours(printerId: string) {
     const name = colourName(s.color, s.type);
     return [(name.includes(material) ? name : `${name} ${material}`).toLowerCase()];
   });
-  const ids = open.filter((r) => loaded.includes(r.name.toLowerCase())).map((r) => r.id);
-  if (ids.length) await db.colourRequest.updateMany({ where: { id: { in: ids }, status: "OPEN" }, data: { status: "DONE" } });
+  for (const r of open) if (loaded.includes(r.name.toLowerCase())) await answerColour(r.id, true);
+}
+
+/** It's in the AMS (they get an email), or not this time. False if it's already answered. */
+export async function answerColour(id: string, loaded: boolean) {
+  const r = await db.colourRequest.updateMany({ where: { id, status: "OPEN" }, data: { status: loaded ? "DONE" : "NO" } });
+  if (!r.count) return false;
+  if (loaded) await db.outboxJob.create({ data: { kind: "email", template: "colour-in", payload: JSON.stringify({ orderId: "", requestId: id }), dedupeKey: `colour-in:${id}` } }).catch((err) => logError("colours:email", err));
+  return true;
 }
 
 /** What this person asked for that isn't loaded yet, and a "not this time" for a few days. Loaded ones are in the list of spools. */

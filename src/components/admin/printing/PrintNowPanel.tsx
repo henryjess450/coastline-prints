@@ -25,6 +25,8 @@ export type JobRow = {
   filaments: Filament[];
   want: { type: string; color: string; name: string } | null;
   startAfter: string | null;
+  /** When it should start and finish, going by the line. */
+  soon: { starts: string; done: string } | null;
   /** You said it may run outside the time window. */
   anyTime: boolean;
   /** The AMS slot saved for each of the file's filaments (set once it's said yes). */
@@ -309,7 +311,7 @@ export function QueueOrder({ line, pending, onMove }: { line: JobRow[]; pending:
             <JobPhoto src={j.photo} className="size-11 rounded-lg" />
             <span className="min-w-32 flex-1">
               <span className="block break-words font-medium">{j.title}</span>
-              <span className="block text-xs text-muted">{[j.time && `about ${j.time}`, j.startAfter && `starts ${startLabel(j.startAfter)}`].filter(Boolean).join(" · ")}</span>
+              <span className="block text-xs text-muted">{[j.time && `about ${j.time}`, j.soon ? `starts around ${j.soon.starts}, done around ${j.soon.done}` : j.startAfter && `starts ${startLabel(j.startAfter)}`].filter(Boolean).join(" · ")}</span>
             </span>
             <span className="ml-auto flex gap-2">
               {i > 1 && (

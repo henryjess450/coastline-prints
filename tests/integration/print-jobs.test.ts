@@ -15,7 +15,8 @@ vi.mock("@/lib/bambu/camera", () => ({ checkPlate: async () => (fake.plateClear 
 
 const { db } = await import("@/lib/db");
 const { approveJob, createUploadJob, machineTick, sayPlateClear, scheduleWaiting, startWaitingNow } = await import("@/lib/bambu/jobs");
-const { moveInLine, waitingInLine } = await import("@/lib/bambu/queue");
+const { forecast, moveInLine, waitingInLine } = await import("@/lib/bambu/queue");
+const { checkWindow } = await import("@/lib/bambu/window");
 const { setPrinterService } = await import("@/lib/printers/service");
 
 const sliced = (seconds: number) =>
@@ -225,5 +226,29 @@ describe("the line", () => {
     fake.idle = true;
     await machineTick();
     expect(fake.started).toEqual([expect.objectContaining({ title: "b" })]);
+  });
+});
+
+describe("when it should be done", () => {
+  const j = (id: string, hours: number, more: object = {}) => ({ id, source: "page", printSeconds: hours * 3600, startAfter: null, anyTime: false, ...more });
+  const at = (iso: string) => new Date(iso);
+  const done = (f: ReturnType<typeof forecast>) => Object.fromEntries([...f].map(([id, t]) => [id, [t.startsAt.toISOString().slice(5, 16), t.doneAt.toISOString().slice(5, 16)]]));
+
+  it("counts everything ahead of it, warming up and clearing the plate", () => {
+    // Wednesday Dec 2, 1 pm in Victoria.
+    expect(done(forecast([j("a", 1), j("b", 2)], at("2026-12-02T21:00:00Z")))).toEqual({ a: ["12-02T21:00", "12-02T22:10"], b: ["12-02T22:20", "12-03T00:30"] });
+  });
+
+  it("lets a shorter one go tonight when the first has to wait for morning", () => {
+    const f = forecast([j("long", 6), j("short", 1), j("never", 20), j("unknown", 0)], at("2026-12-03T01:00:00Z"));
+    expect(f.get("short")!.startsAt).toEqual(at("2026-12-03T01:00:00Z"));
+    expect(f.get("long")!.startsAt).toEqual((checkWindow(6 * 3600, at("2026-12-03T02:00:00Z")) as { startAt: Date }).startAt);
+    expect([...f.keys()]).toEqual(["short", "long"]);
+  });
+
+  it("keeps set times, and prints that may run any time ignore the cutoff", () => {
+    const f = forecast([j("set", 1, { startAfter: at("2026-12-02T23:00:00Z") }), j("mine", 9, { anyTime: true })], at("2026-12-02T21:00:00Z"));
+    expect(f.get("mine")!.startsAt).toEqual(at("2026-12-02T21:00:00Z"));
+    expect(f.get("set")!.startsAt.getTime()).toBeGreaterThan(at("2026-12-03T06:00:00Z").getTime());
   });
 });

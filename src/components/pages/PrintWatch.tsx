@@ -110,6 +110,7 @@ export function WatchCard({ view, photo, gone, children }: { view: WatchView | n
           </dl>
         </>
       )}
+      {percent == null && view?.eta && <p className={w.text}>Should be done around {view.eta}</p>}
       {children}
     </div>
   );

@@ -51,8 +51,9 @@ something.
 
 - **Photos.** each print keeps a small picture (`job-photos/`): the MakerWorld listing's photo, else the one inside the 3MF, else the model drawn in its colour. Print now shows it.
 
-- **Asking for a colour.** people can ask for a colour that isn't in the AMS (3 open at a time). You get a notification on Print now. Once that colour is set on a spool in the AMS, the request goes away by itself on both pages (or press It's in the AMS).
+- **Asking for a colour.** people can ask for a colour that isn't in the AMS (3 open at a time). You get a notification on Print now. Once that colour is set on a spool in the AMS, the request goes away by itself on both pages and they get an email (or press It's in the AMS).
 - **The line.** With two or more prints waiting, Up next on Print now has buttons to move them. New paid orders and your own files still join ahead of print pages, after the ones already in line.
+- **Finish times.** Prints in line show when they should be done, on their page, the status page and Up next. It counts the slicer's time, 10 minutes of warm-up, 10 minutes to clear the plate between prints, and the time rules. Nothing shows while the printer is off or a print is waiting for the plate.
 - **Multicolour first.** When a MakerWorld listing has a multicolour version, or a zip has a multicolour 3MF, print pages use that one and offer the usual version or the other files. A link to a version that isn't the listing's default is left alone.
 
 ## Connect the printer (once)

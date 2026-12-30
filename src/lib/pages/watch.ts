@@ -29,7 +29,7 @@ export async function viewWatch(token: string): Promise<WatchView | null> {
   const w = await watched(token);
   const j = w && (await pageStatus(w.page)).jobs.find((x) => x.id === w.job.id);
   if (!j) return null;
-  return { title: j.title, status: j.status, text: j.text, color: j.color, percent: j.percent, remainingMin: j.remainingMin, eta: j.remainingMin ? whenLabel(new Date(Date.now() + j.remainingMin * 60_000)) : null, camera: j.status === "PRINTING" };
+  return { title: j.title, status: j.status, text: j.text, color: j.color, percent: j.percent, remainingMin: j.remainingMin, eta: j.remainingMin ? whenLabel(new Date(Date.now() + j.remainingMin * 60_000)) : j.doneAround, camera: j.status === "PRINTING" };
 }
 
 /** The newest photo of this print; undefined if there's nothing to see (not printing, or a bad link). */

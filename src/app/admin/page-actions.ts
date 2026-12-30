@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin/auth";
 import { declineJob } from "@/lib/bambu/jobs";
 import { db } from "@/lib/db";
+import { answerColour } from "@/lib/pages/colours";
 import { saveMakerworldToken, setPagePassword } from "@/lib/pages/auth";
 import { testMakerworldToken } from "@/lib/pages/links";
 
@@ -47,10 +48,10 @@ export async function savePageAction(id: string | null, input: PageInput): Promi
 /** Answers a colour someone asked for: it's in the AMS, or not this time. */
 export async function answerColourAction(id: string, loaded: boolean): Promise<Result> {
   await requireAdmin();
-  const r = await db.colourRequest.updateMany({ where: { id, status: "OPEN" }, data: { status: loaded ? "DONE" : "NO" } });
+  const ok = await answerColour(id, loaded);
   revalidatePath("/admin/print-now");
   revalidatePath("/admin");
-  return r.count ? { ok: true } : { ok: false, error: "They took that one back, or it's already answered." };
+  return ok ? { ok } : { ok: false, error: "They took that one back, or it's already answered." };
 }
 
 /** Removes a page and takes its waiting prints out of the line. What it printed stays in the filament log. */
